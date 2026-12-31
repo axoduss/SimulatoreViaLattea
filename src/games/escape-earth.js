@@ -157,7 +157,7 @@ export const escapeEarthGame = {
       } else if(state.progress>=1) finish(context,state);
     }
     positionShip(context,state);
-    updateCamera(context,state);
+    updateCamera(context,state,deltaSeconds);
     context.ui.render(state);
   },
   dispose(context,state){ cleanup(context,state); context.controls.enabled=true; context.ui.hide(); },
@@ -321,7 +321,7 @@ function positionShip(context,state){
   exterior.visible=!inCockpit;
   cockpit.visible=inCockpit;
 }
-function updateCamera(context,state){
+function updateCamera(context,state,deltaSeconds=1/60){
   if(state.cameraMode==='map') return;
   const shipPosition=state.ship.position;
   const forward=new THREE.Vector3(0,0,1).applyQuaternion(state.ship.quaternion);
@@ -329,14 +329,18 @@ function updateCamera(context,state){
   const side=new THREE.Vector3(1,0,0).applyQuaternion(state.ship.quaternion);
   const scale=state.ship.scale.x;
   if(state.cameraMode==='cockpit'){
-    const eye=shipPosition.clone().addScaledVector(up,0.18*scale);
+    const vibration=Math.sin(performance.now()*0.035)*0.006*scale;
+    const eye=shipPosition.clone().addScaledVector(up,(0.18+vibration)*scale);
     context.camera.position.copy(eye);
     context.camera.lookAt(eye.clone().add(forward).addScaledVector(up,-0.03));
     return;
   }
-  const desired=shipPosition.clone().addScaledVector(forward,-6.2*scale).addScaledVector(up,2.0*scale).addScaledVector(side,1.5*scale);
-  context.camera.position.lerp(desired,0.08);
-  context.camera.lookAt(shipPosition.clone().addScaledVector(forward,2.4*scale));
+  const shotTime=performance.now()/1000;
+  const sideDrift=1.5+Math.sin(shotTime*0.16)*0.85;
+  const heightDrift=2.0+Math.cos(shotTime*0.11)*0.45;
+  const desired=shipPosition.clone().addScaledVector(forward,-6.2*scale).addScaledVector(up,heightDrift*scale).addScaledVector(side,sideDrift*scale);
+  context.camera.position.lerp(desired,1-Math.exp(-Math.min(deltaSeconds,0.1)*2.2));
+  context.camera.lookAt(shipPosition.clone().addScaledVector(forward,3.2*scale).addScaledVector(up,0.18*scale));
 }
 function cleanup(context,state){
   if(state.ship) context.scene.remove(state.ship);

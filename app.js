@@ -1122,6 +1122,9 @@
 		let obsCinePrevTargetPos = new THREE.Vector3();
 		let obsCineTransitionProgress = 0;
 		let obsCineSmoothVel = new THREE.Vector3(); // filtro passa-basso per tangente
+		let observeBaseDistance = 0;
+		let followPrevTargetPos = new THREE.Vector3();
+		let cinematicFovTarget = 60;
 
 		function getSearchResults(query) {
 			if (!query || query.length === 0) return [];
@@ -1400,6 +1403,7 @@
 
 			trackingTarget = obj;
 			userInterrupted = false;
+			window._overviewAnim = null;
 
 			const targetPos = obj.getPosition();
 			let offsetDist = 0.01;
@@ -1465,6 +1469,7 @@
 				cameraEndOffset = cameraDir.multiplyScalar(observeDist);
 				
 				observePhase = 'TRANSIT';
+				observeBaseDistance = observeDist;
 				chaseDist = observeDist * 2;   // insegue da più lontano -> resta visibile il sistema
 				obsCinePhase = 'APPROACH';
 				obsCineStartTime = performance.now() / 1000;
@@ -1498,6 +1503,7 @@
 			searchSuggestions.classList.remove('visible');
 		}
 
+		function setCinematicFov(value) { cinematicFovTarget = value; }
 		function stopTracking() {
 			if (!trackingTarget) {
 				trackingIndicator.classList.remove('visible');
@@ -1508,6 +1514,7 @@
 			}
 
 			trackingTarget = null;
+			setCinematicFov(60);
 			trackingMode = 'observe';
 			pendingFollowTransition = false;
 			isAnimatingCamera = false;
@@ -1553,7 +1560,7 @@
 				
 				if (progress >= 1) {
 					isAnimatingCamera = false;
-					controls.enabled = true;
+					controls.enabled = pendingFollowTransition;
 					controls.target.copy(targetPos);
 					controls.update();
 					
@@ -1570,6 +1577,7 @@
 					observeOffUp      = observeAnchorPos.dot(up0);
 					observeFixedPos.copy(camera.position);   // camera ferma qui durante il transito
 					observePhase = 'TRANSIT';
+					followPrevTargetPos.copy(targetPos);
 					
 					// Se stavamo transitando verso follow, attiva la modalità follow
 					if (pendingFollowTransition) {
@@ -1598,10 +1606,12 @@
 				const now = performance.now() / 1000;
 				const upDir = new THREE.Vector3(0, 1, 0);
 				const distToTarget = camera.position.distanceTo(targetPos);
+				setCinematicFov(obsCinePhase === 'APPROACH' ? 55 : obsCinePhase === 'LOCKON' ? 46 : obsCinePhase === 'SLINGSHOT' ? 50 : 42);
 
 				// === CALCOLO TANGENTE SMORZATA ===
 				const rawVel = targetPos.clone().sub(obsCinePrevTargetPos);
-				obsCineSmoothVel.lerp(rawVel, delta * 4.0);
+				const smoothAlpha = 1 - Math.exp(-Math.min(delta, 0.1) * 4.0);
+				obsCineSmoothVel.lerp(rawVel, smoothAlpha);
 				let tangentDir = obsCineSmoothVel.length() > 0.000001
 					? obsCineSmoothVel.clone().normalize()
 					: new THREE.Vector3(-targetPos.z, 0, targetPos.x).normalize();
@@ -1614,10 +1624,12 @@
 
 				if (obsCinePhase === 'APPROACH') {
 					// FASE 1: Camera laterale, oggetto si avvicina. Camera quasi ferma.
-					camera.position.lerp(obsCineAnchorPos, delta * 2.0);
-					controls.target.lerp(targetPos, delta * 3.0);
+					const approachT = Math.min(1, (now - obsCineStartTime) / 3.0);
+					const dollyPos = obsCineAnchorPos.clone().lerp(targetPos, approachT * 0.12).add(new THREE.Vector3(0, observeBaseDistance * 0.04 * approachT, 0));
+					camera.position.lerp(dollyPos, 1 - Math.exp(-Math.min(delta,0.1)*2.0));
+					controls.target.lerp(targetPos, 1 - Math.exp(-Math.min(delta,0.1)*3.0));
 
-					if (distToTarget < objectRadius * 3.5 || (now - obsCineStartTime) > 3.0) {
+					if ((now - obsCineStartTime) > 3.0) {
 						obsCinePhase = 'LOCKON';
 						obsCineStartTime = now;
 						obsCineAnchorPos.copy(camera.position);
@@ -1625,10 +1637,13 @@
 
 				} else if (obsCinePhase === 'LOCKON') {
 					// FASE 2: Camera ferma, ruota (pan) seguendo l'oggetto.
-					camera.position.lerp(obsCineAnchorPos, delta * 2.0);
+					const lockonT = Math.min(1, (now - obsCineStartTime) / 3.0);
+					const sideDir = new THREE.Vector3().crossVectors(tangentDir, upDir).normalize();
+					const arcPos = obsCineAnchorPos.clone().addScaledVector(sideDir, Math.sin(lockonT * Math.PI) * observeBaseDistance * 0.16).add(new THREE.Vector3(0, lockonT * observeBaseDistance * 0.05, 0));
+					camera.position.lerp(arcPos, 1 - Math.exp(-Math.min(delta,0.1)*2.0));
 					controls.target.copy(targetPos);
 
-					if ((now - obsCineStartTime) > 3.0 || distToTarget > objectRadius * 5) {
+					if ((now - obsCineStartTime) > 3.0) {
 						obsCinePhase = 'SLINGSHOT';
 						obsCineStartTime = now;
 						obsCineTransitionProgress = 0;
@@ -1641,10 +1656,10 @@
 					if (obsCineTransitionProgress > 1) obsCineTransitionProgress = 1;
 					const t = easeInOutCubic(obsCineTransitionProgress);
 
-					const trailDist = objectRadius * 4 * observeUserZoom;
+					const trailDist = Math.max(objectRadius * 10, observeBaseDistance * 0.85) * observeUserZoom;
 					const trailPos = targetPos.clone()
 						.sub(tangentDir.clone().multiplyScalar(trailDist))
-						.add(upDir.clone().multiplyScalar(objectRadius * 1.2));
+						.add(upDir.clone().multiplyScalar(trailDist * 0.18));
 
 					camera.position.lerpVectors(obsCineAnchorPos, trailPos, t);
 					controls.target.copy(targetPos);
@@ -1656,28 +1671,29 @@
 
 			} else if (obsCinePhase === 'TRAIL') {
 				// FASE 4: Inseguimento stabile + Crane Up.
-				const trailDist = objectRadius * 4 * observeUserZoom;
+				const trailDist = Math.max(objectRadius * 10, observeBaseDistance * 0.85) * observeUserZoom;
+				const sideDir = new THREE.Vector3().crossVectors(tangentDir, upDir).normalize();
 				const desiredPos = targetPos.clone()
 					.sub(tangentDir.clone().multiplyScalar(trailDist))
-					.add(upDir.clone().multiplyScalar(objectRadius * 1.2));
+					.addScaledVector(sideDir, trailDist * 0.28)
+					.add(upDir.clone().multiplyScalar(trailDist * 0.18));
 
 				// Crane Up: dopo 5 secondi sale e si allarga per mostrare il sistema
 				const trailTime = now - obsCineStartTime;
 				if (trailTime > 5.0) {
 					const craneT = Math.min((trailTime - 5.0) / 10.0, 1.0);
 					const craneEase = easeInOutCubic(craneT);
-					desiredPos.y += objectRadius * 3.0 * craneEase;
-					desiredPos.sub(tangentDir.clone().multiplyScalar(objectRadius * 2.0 * craneEase));
+					desiredPos.y += trailDist * 0.45 * craneEase;
+					desiredPos.sub(tangentDir.clone().multiplyScalar(trailDist * 0.3 * craneEase));
 				}
 
-				camera.position.lerp(desiredPos, delta * 1.5);
+				camera.position.lerp(desiredPos, 1 - Math.exp(-Math.min(delta,0.1)*1.5));
 				controls.target.copy(targetPos);
 			}
 				  
 				  
 				  
 			} else if (trackingMode === 'follow') {
-				// MODALITÀ FISSA (Camera si muove con l'oggetto, lo tiene fisso a schermo)
 				let objectRadius = sunRadiusScene;
 				const planetObj = planets.find(p => p.name === trackingTarget.name);
 				const dwarfObj = dwarfPlanets.find(p => p.name === trackingTarget.name);
@@ -1685,21 +1701,14 @@
 				if (planetObj) objectRadius = planetObj.realRadius;
 				else if (dwarfObj) objectRadius = dwarfObj.realRadius;
 				else if (satObj) objectRadius = satObj.realRadius;
-				
-				const currentOffset = camera.position.clone().sub(controls.target);
-				const currentDist = currentOffset.length();
-				
-				// Distanza ideale: oggetto ben visibile
-				const idealDist = objectRadius * 4;
-				// Se troppo lontana, avvicina gradualmente
-				if (currentDist > idealDist) {
-					const newDist = currentDist + (idealDist - currentDist) * 0.03;
-					currentOffset.normalize().multiplyScalar(newDist);
-				}
+				const targetDelta = targetPos.clone().sub(followPrevTargetPos);
+				camera.position.add(targetDelta);
 				controls.target.copy(targetPos);
-				camera.position.copy(targetPos).add(currentOffset);
+				followPrevTargetPos.copy(targetPos);
+				controls.enabled = true;
+				controls.enableZoom = true;
 				controls.minDistance = Math.max(objectRadius * 1.5, 0.0002);
-			}	
+			}
 	}
 
 		// Event listeners
@@ -1944,6 +1953,9 @@
 					trackingTarget = obj;
 					userInterrupted = false;
 					pendingFollowTransition = true;
+					trackingMode = 'follow';
+					window._overviewAnim = null;
+					controls.enableZoom = true;
 					cameraStartPos.copy(camera.position);
 					cameraAnimStart = performance.now();
 					isAnimatingCamera = true;
@@ -2044,7 +2056,7 @@
             
 			
 			// Animazione ritorno a overview
-			if (window._overviewAnim) {
+			if (window._overviewAnim && !trackingTarget) {
 				const anim = window._overviewAnim;
 				const elapsed = performance.now() - anim.startTime;
 				const progress = Math.min(elapsed / anim.duration, 1);
@@ -2065,11 +2077,19 @@
 			
 			
 			
-			// Camera tracking update
-            updateCameraTracking(delta);	
-			controls.update();
+			// Un solo proprietario della camera per frame.
+			const missionOwnsCamera = missionEngine.isRunning && missionEngine.state?.ship && missionEngine.state.cameraMode !== 'map';
+			if (missionOwnsCamera) {
+				window._overviewAnim = null;
+				missionEngine.update(delta);
+			} else {
+				updateCameraTracking(delta);
+				controls.update();
+				missionEngine.update(delta);
+			}
+			camera.fov += (cinematicFovTarget - camera.fov) * (1 - Math.exp(-Math.min(delta,0.1)*1.8));
+			camera.updateProjectionMatrix();
 			updateTargetHUD();
-			missionEngine.update(delta);
 			
 			
 			// === LOD TEXTURE SWITCHING ===
