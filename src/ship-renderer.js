@@ -1,20 +1,22 @@
 import * as THREE from 'three';
 
 /* =============================================================================
- *  ship-renderer.js — versione ad alta qualità
- *  Interfaccia invariata:
- *    createShip()               -> THREE.Group 'MissionShip'
- *        userData = { flames, habitatRing, beacon, exterior, cockpit }
- *    createTrajectoryLine(pts)  -> THREE.Line 'MissionTrajectory'
- *  Solo three.js: tutte le texture sono procedurali (canvas).
+ * ship-renderer.js — versione ad altissimo dettaglio
+ * Interfaccia invariata:
+ *   createShip()              -> THREE.Group 'MissionShip'
+ *       userData = { flames, habitatRing, beacon, exterior, cockpit }
+ *   createTrajectoryLine(pts) -> THREE.Line 'MissionTrajectory'
+ * Solo three.js: tutte le texture sono procedurali (canvas).
+ * Asse Z = longitudinale (prua +Z, motori -Z), X = larghezza, Y = altezza.
  * ============================================================================= */
 
 const TAU = Math.PI * 2;
 const HAS_DOM = typeof document !== 'undefined';
 const UP = new THREE.Vector3(0, 1, 0);
+const v = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /* ----------------------------------------------------------------------------
- *  Utilità generiche
+ * Utilità generiche
  * -------------------------------------------------------------------------- */
 
 // PRNG deterministico (mulberry32): la nave è identica a ogni avvio
@@ -157,6 +159,28 @@ function enableShadows(root) {
   });
 }
 
+// Fusione di geometrie in un'unica BufferGeometry (position/normal/uv)
+function mergeGeos(list) {
+  const parts = list.map(g => (g.index ? g.toNonIndexed() : g));
+  let n = 0;
+  for (const p of parts) n += p.attributes.position.count;
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  const uv = new Float32Array(n * 2);
+  let o = 0;
+  for (const p of parts) {
+    pos.set(p.attributes.position.array, o * 3);
+    nor.set(p.attributes.normal.array, o * 3);
+    if (p.attributes.uv) uv.set(p.attributes.uv.array, o * 2);
+    o += p.attributes.position.count;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return g;
+}
+
 // Fiamma: lathe con sfumatura in vertex color (additiva: nero = trasparente)
 function flameGeometry(radius, length, yStart, power) {
   const pts = [];
@@ -197,8 +221,8 @@ function tubeGeo(points, radius, radial = 10, segs = 64) {
   return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), segs, radius, radial, false);
 }
 
-// Rivestimento della cabina: sezione superellittica (angoli arrotondati) con nervature in rilievo.
-// Le facce guardano verso l'interno: dall'esterno la parete vicina sparisce (vista cutaway).
+// Rivestimento della cabina: sezione superellittica con nervature in rilievo.
+// Le facce guardano verso l'interno (vista cutaway).
 function cabinLinerGeometry({ hw, hh, cy, z0, z1, rib = 0.35, ribDepth = 0.03, n = 5, segsC = 128, segsZ = 140 }) {
   const pos = [];
   const uv = [];
@@ -238,7 +262,7 @@ function cabinLinerGeometry({ hw, hh, cy, z0, z1, rib = 0.35, ribDepth = 0.03, n
   return g;
 }
 
-// Sedile profilato: profilo laterale (x = avanti, y = su) estruso in larghezza, poi ruotato (avanti = +Z)
+// Sedile profilato: profilo laterale estruso in larghezza, poi ruotato (avanti = +Z)
 function seatGeometry(width = 0.44) {
   const s = new THREE.Shape();
   s.moveTo(-0.30, 0.08);
@@ -280,11 +304,9 @@ function plateTexture() {
 }
 
 /* ----------------------------------------------------------------------------
- *  Texture procedurali (create una sola volta e condivise)
+ * Texture procedurali (create una sola volta e condivise)
  * -------------------------------------------------------------------------- */
-
 let TEXTURES = null;
-
 function getTextures() {
   if (TEXTURES) return TEXTURES;
   if (!HAS_DOM) return (TEXTURES = {});
@@ -297,6 +319,10 @@ function getTextures() {
     glow: canvasTexture(128, 128, drawGlow),
     screens: [drawScreenNav, drawScreenSystems, drawScreenEngine].map(fn => canvasTexture(512, 288, fn)),
     hud: canvasTexture(512, 320, drawHud),
+    vent: canvasTexture(128, 64, drawVent),
+    hatch: canvasTexture(128, 128, drawHatch),
+    mark: canvasTexture(256, 64, drawMark),
+    array: canvasTexture(128, 128, drawArray),
   };
   return TEXTURES;
 }
@@ -320,8 +346,8 @@ function drawHull(ctx, w, h, layout) {
   ctx.fillStyle = '#cdd5df';
   ctx.fillRect(0, 0, w, h);
   for (const p of layout) {
-    const v = 196 + Math.round(p.tone * 34);
-    ctx.fillStyle = `rgb(${v - 6},${v},${Math.min(255, v + 10)})`;
+    const v0 = 196 + Math.round(p.tone * 34);
+    ctx.fillStyle = `rgb(${v0 - 6},${v0},${Math.min(255, v0 + 10)})`;
     ctx.fillRect(p.x, p.y, p.w, p.h);
     if (p.mark > 0.9 && p.w > 60) {
       ctx.fillStyle = 'rgba(255,122,47,0.9)';
@@ -420,6 +446,71 @@ function drawGlow(ctx, w, h) {
   ctx.fillRect(0, 0, w, h);
 }
 
+// Griglia di ventilazione a lamelle
+function drawVent(ctx, w, h) {
+  ctx.fillStyle = '#8b95a3';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#10151c';
+  ctx.fillRect(5, 5, w - 10, h - 10);
+  for (let y = 9; y < h - 11; y += 8) {
+    ctx.fillStyle = '#4a5666';
+    ctx.fillRect(7, y, w - 14, 3);
+    ctx.fillStyle = '#05070a';
+    ctx.fillRect(7, y + 3, w - 14, 3);
+  }
+  ctx.fillStyle = '#2b3440';
+  for (const [x, y] of [[2, 2], [w - 4, 2], [2, h - 4], [w - 4, h - 4]]) ctx.fillRect(x, y, 2, 2);
+}
+
+// Sportello di manutenzione con maniglia e numerazione
+function drawHatch(ctx, w, h) {
+  ctx.fillStyle = '#6c7683';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#a9b3bf';
+  ctx.fillRect(6, 6, w - 12, h - 12);
+  ctx.strokeStyle = '#2a3340';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 10, w - 20, h - 20);
+  ctx.fillStyle = '#2a3340';
+  ctx.fillRect(w / 2 - 22, h / 2 - 5, 44, 10);
+  ctx.fillStyle = '#ff7a2f';
+  for (let i = 0; i < 6; i++) ctx.fillRect(14 + i * 18, h - 24, 9, 8);
+  ctx.fillStyle = '#1b2430';
+  ctx.font = 'bold 14px monospace';
+  ctx.fillText('MNT-03', 28, 34);
+  ctx.fillStyle = '#39424f';
+  for (const [x, y] of [[14, 14], [w - 18, 14], [14, h - 40], [w - 18, h - 40]]) ctx.fillRect(x, y, 4, 4);
+}
+
+// Marcatura di missione (sfondo trasparente)
+function drawMark(ctx, w, h) {
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(255,122,47,0.95)';
+  ctx.fillRect(4, h - 14, w * 0.4, 8);
+  ctx.fillStyle = 'rgba(30,42,58,0.9)';
+  ctx.font = 'bold 32px monospace';
+  ctx.fillText('EXP-07', 6, 32);
+  ctx.font = '13px monospace';
+  ctx.fillText('DEEP SPACE SURVEY', 8, 50);
+}
+
+// Schiera a fasi del radar
+function drawArray(ctx, w, h) {
+  ctx.fillStyle = '#0d1a22';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#2d6d78';
+  for (let y = 6; y < h - 4; y += 10) {
+    for (let x = 6; x < w - 4; x += 10) {
+      ctx.beginPath();
+      ctx.arc(x, y, 2.6, 0, TAU);
+      ctx.fill();
+    }
+  }
+  ctx.strokeStyle = '#6f7c8a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+}
+
 function screenFrame(ctx, w, h, title, accent) {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#04131f');
@@ -459,7 +550,7 @@ function drawScreenNav(ctx, w, h) {
   ctx.beginPath(); ctx.arc(cx + 78, cy + 20, 5, 0, TAU); ctx.fill();
   ctx.fillStyle = '#e0f2fe';
   ctx.font = '18px monospace';
-  ['VEL  7.82 km/s', 'ALT  412.6 km', 'INC  51.6°', 'T-   00:14:32', 'DV   1.24 km/s']
+  ['VEL 7.82 km/s', 'ALT 412.6 km', 'INC 51.6°', 'T- 00:14:32', 'DV 1.24 km/s']
     .forEach((s, i) => ctx.fillText(s, 290, 80 + i * 36));
 }
 
@@ -496,13 +587,13 @@ function drawScreenEngine(ctx, w, h) {
     if (x === 0) ctx.moveTo(16 + x, y); else ctx.lineTo(16 + x, y);
   }
   ctx.stroke();
-  for (const [i, v, l] of [[0, 0.78, 'THR'], [1, 0.42, 'TMP']]) {
+  for (const [i, val, l] of [[0, 0.78, 'THR'], [1, 0.42, 'TMP']]) {
     const gx = 410, gy = 105 + i * 105, gr = 38;
     ctx.lineWidth = 8;
     ctx.strokeStyle = 'rgba(245,158,11,0.25)';
     ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * 2.25); ctx.stroke();
     ctx.strokeStyle = c;
-    ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * v)); ctx.stroke();
+    ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * val)); ctx.stroke();
     ctx.fillStyle = '#fef3c7';
     ctx.font = 'bold 16px monospace';
     ctx.textAlign = 'center';
@@ -548,9 +639,8 @@ function drawHud(ctx, w, h) {
 }
 
 /* ----------------------------------------------------------------------------
- *  Profilo dello scafo (condiviso per posizionare i dettagli in superficie)
+ * Profilo dello scafo (condiviso per posizionare i dettagli in superficie)
  * -------------------------------------------------------------------------- */
-
 const HULL_PROFILE = [
   [0.0, -1.02], [0.17, -1.02], [0.245, -0.985], [0.275, -0.92], [0.282, -0.7],
   [0.276, -0.3], [0.262, 0.1], [0.243, 0.5], [0.222, 0.8], [0.206, 0.95],
@@ -570,13 +660,73 @@ function hullRadius(z) {
   return P[P.length - 1][0];
 }
 
-/* =============================================================================
- *  NAVE
- * ============================================================================= */
+// Raggio dell'ogiva (z da 0.94 a 1.56)
+function noseRadius(z) {
+  const t = THREE.MathUtils.clamp((z - 0.94) / 0.62, 0, 1);
+  return 0.207 * Math.sqrt(1 - 0.86 * t * t);
+}
 
+// Placca corazzata: settore di lathe sovrapposto allo scafo (angolo polare a0..a1 nel piano XY)
+function hullPlate(z0, z1, a0, a1, off, n = 6, seg = 6) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const z = z0 + ((z1 - z0) * i) / n;
+    pts.push(new THREE.Vector2(hullRadius(z) + off, z));
+  }
+  const g = new THREE.LatheGeometry(pts, seg, a0 + Math.PI / 2, a1 - a0);
+  g.rotateX(Math.PI / 2);
+  return g;
+}
+
+// Collare strutturale (anello in rilievo con raccordi smussati)
+function hullCollar(z, w, h) {
+  const r0 = hullRadius(z);
+  return latheZ([
+    [r0, z - w], [r0 + h * 0.6, z - w * 0.6], [r0 + h, z - w * 0.4],
+    [r0 + h, z + w * 0.4], [r0 + h * 0.6, z + w * 0.6], [r0, z + w],
+  ], 64);
+}
+
+// Decal piani istanziati, orientati lungo la normale dello scafo
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);
+function decalMesh(material, items) {
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, items.length);
+  const m = new THREE.Matrix4();
+  const p = new THREE.Vector3();
+  const s = new THREE.Vector3();
+  items.forEach(([z, a, w, h, off], i) => {
+    const r = hullRadius(z) + off;
+    p.set(Math.cos(a) * r, Math.sin(a) * r, z);
+    _e.set(0, Math.PI / 2, a, 'ZYX');
+    _q.setFromEuler(_e);
+    if (Math.cos(a) < 0) _q.multiply(_qz); // testo leggibile anche sul lato sinistro
+    s.set(w, h, 1);
+    m.compose(p, _q, s);
+    mesh.setMatrixAt(i, m);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+// Tubazione che segue la superficie dello scafo
+function hullPipe(a, z0, z1, off, rad, mat, n = 8) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const z = z0 + ((z1 - z0) * i) / n;
+    const r = hullRadius(z) + off;
+    pts.push(v(Math.cos(a) * r, Math.sin(a) * r, z));
+  }
+  return new THREE.Mesh(tubeGeo(pts, rad, 8, n * 6), mat);
+}
+
+/* =============================================================================
+ * NAVE
+ * ============================================================================= */
 export function createShip() {
   const T = getTextures();
-
   const ship = new THREE.Group();
   ship.name = 'MissionShip';
   const exterior = new THREE.Group();
@@ -585,23 +735,17 @@ export function createShip() {
 
   /* ---------------------------- Materiali ---------------------------- */
   const hull = new THREE.MeshPhysicalMaterial({
-    color: T.hull ? 0xffffff : 0xd9e1ec,
-    map: T.hull ?? null,
-    bumpMap: T.hullBump ?? null,
-    bumpScale: 0.7,
-    metalness: 0.6,
-    roughness: 0.34,
-    clearcoat: 0.35,
-    clearcoatRoughness: 0.28,
+    color: T.hull ? 0xffffff : 0xd9e1ec, map: T.hull ?? null, bumpMap: T.hullBump ?? null, bumpScale: 0.7,
+    metalness: 0.6, roughness: 0.34, clearcoat: 0.35, clearcoatRoughness: 0.28,
   });
   const hullRing = hull.clone();
   hullRing.map = cloneTexture(T.hull, 12, 1);
   hullRing.bumpMap = cloneTexture(T.hullBump, 12, 1);
-
   const hullDark = new THREE.MeshStandardMaterial({ color: 0x2a3546, metalness: 0.72, roughness: 0.36 });
+  const titanium = new THREE.MeshStandardMaterial({ color: 0xaab4c0, metalness: 0.78, roughness: 0.36 });
+  const armorDark = new THREE.MeshStandardMaterial({ color: 0x4a5563, metalness: 0.85, roughness: 0.42 });
   const accent = new THREE.MeshPhysicalMaterial({
-    color: 0xff7a2f, metalness: 0.38, roughness: 0.3, emissive: 0x3d1200,
-    clearcoat: 0.6, clearcoatRoughness: 0.2,
+    color: 0xff7a2f, metalness: 0.38, roughness: 0.3, emissive: 0x3d1200, clearcoat: 0.6, clearcoatRoughness: 0.2,
   });
   const glass = new THREE.MeshPhysicalMaterial({
     color: 0x72dcff, metalness: 0.1, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05,
@@ -610,20 +754,28 @@ export function createShip() {
   const gold = new THREE.MeshStandardMaterial({ color: 0xd4a24c, metalness: 1, roughness: 0.42 });
   const trussMat = new THREE.MeshStandardMaterial({ color: 0x8c96a3, metalness: 0.8, roughness: 0.35 });
   const nozzleMat = new THREE.MeshStandardMaterial({
-    color: 0x5b6270, metalness: 0.9, roughness: 0.28, emissive: 0x2a0d00,
-    emissiveIntensity: 0.6, side: THREE.DoubleSide,
+    color: 0x5b6270, metalness: 0.9, roughness: 0.28, emissive: 0x2a0d00, emissiveIntensity: 0.6, side: THREE.DoubleSide,
+  });
+  const linerMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1e26, metalness: 0.8, roughness: 0.5, emissive: 0x4a1400, emissiveIntensity: 0.7, side: THREE.DoubleSide,
   });
   const panelCells = new THREE.MeshStandardMaterial({
-    color: T.solar ? 0xffffff : 0x123a6d, map: T.solar ?? null,
-    metalness: 0.55, roughness: 0.24, emissive: 0x03182e,
+    color: T.solar ? 0xffffff : 0x123a6d, map: T.solar ?? null, metalness: 0.55, roughness: 0.24, emissive: 0x03182e,
   });
   const panelBack = new THREE.MeshStandardMaterial({ color: 0xc7ccd3, metalness: 0.2, roughness: 0.7 });
   const radiatorMat = new THREE.MeshStandardMaterial({
-    color: T.radiator ? 0xffffff : 0x8f1d1d, map: T.radiator ?? null,
-    metalness: 0.35, roughness: 0.42, emissive: 0x2b0303, side: THREE.DoubleSide,
+    color: T.radiator ? 0xffffff : 0x8f1d1d, map: T.radiator ?? null, metalness: 0.35, roughness: 0.42,
+    emissive: 0x2b0303, side: THREE.DoubleSide,
   });
   const dishMat = new THREE.MeshStandardMaterial({ color: 0xe8edf3, metalness: 0.3, roughness: 0.45, side: THREE.DoubleSide });
   const windowGlow = new THREE.MeshBasicMaterial({ color: 0xffe2a8, toneMapped: false });
+  const ledBlue = new THREE.MeshBasicMaterial({ color: 0x3aa8ff, toneMapped: false });
+  const ledCyan = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, toneMapped: false });
+  const ledWhite = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+
+  const decalMat = (map, extra = {}) => new THREE.MeshStandardMaterial({
+    map, metalness: 0.35, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, ...extra,
+  });
 
   const add = (mesh, x = 0, y = 0, z = 0, parent = exterior) => {
     mesh.position.set(x, y, z);
@@ -631,64 +783,104 @@ export function createShip() {
     return mesh;
   };
   const rnd = seeded(42);
+  const strutGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 6);
 
   /* ----------------------- Scafo principale ----------------------- */
   add(new THREE.Mesh(latheZ(HULL_PROFILE, 64), hull));
 
-  // Ogiva (stesso colore accento della vecchia "nose")
-  const noseProfile = [];
-  for (let i = 0; i <= 14; i++) {
-    const t = i / 14;
-    noseProfile.push([0.207 * Math.sqrt(1 - 0.86 * t * t), 0.94 + t * 0.62]);
+  // Placcatura corazzata sovrapposta (due mesh fusi: chiara e scura)
+  {
+    const light = [];
+    const dark = [];
+    const bands = [[-0.98, -0.87], [-0.85, -0.63], [-0.61, -0.31], [-0.1, 0.29], [0.31, 0.59], [0.61, 0.9]];
+    bands.forEach(([z0, z1], bi) => {
+      const nSec = 6;
+      const sec = TAU / nSec;
+      for (let s = 0; s < nSec; s++) {
+        const a0 = s * sec + 0.035 + (bi % 2) * sec * 0.5;
+        const a1 = a0 + sec - 0.07;
+        const off = 0.006 + rnd() * 0.004;
+        const target = rnd() < 0.5 ? light : dark;
+        target.push(hullPlate(z0, z1, a0, a1, off, 6, 6));
+        if (rnd() > 0.45) {
+          (target === light ? dark : light).push(hullPlate(z0 + 0.025, z1 - 0.025, a0 + 0.05, a1 - 0.05, off + 0.008, 4, 4));
+        }
+      }
+    });
+    add(new THREE.Mesh(mergeGeos(light), titanium));
+    add(new THREE.Mesh(mergeGeos(dark), armorDark));
   }
-  add(new THREE.Mesh(latheZ(noseProfile, 64), accent));
 
-  // Porta di attracco
-  const dock = add(new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 40), hullDark), 0, 0, 1.585);
-  dock.rotation.x = Math.PI / 2;
-  add(new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 10, 40), hull), 0, 0, 1.615);
-  add(new THREE.Mesh(new THREE.CircleGeometry(0.06, 32), new THREE.MeshStandardMaterial({ color: 0x0b1018, metalness: 0.6, roughness: 0.5 })), 0, 0, 1.6155);
-
-  // Sensori (star tracker) sull'ogiva
-  for (const side of [-1, 1]) {
-    const a = side * 0.9;
-    const r = 0.17;
-    const tracker = add(new THREE.Mesh(roundedBoxGeometry(0.06, 0.05, 0.08, 0.012), hullDark), Math.sin(a) * r, Math.cos(a) * r * 0.2 - 0.05, 1.18);
-    tracker.rotation.z = -a;
-    add(new THREE.Mesh(new THREE.CircleGeometry(0.018, 20), glass), tracker.position.x, tracker.position.y, 1.221);
+  // Collari strutturali di raccordo tra i moduli
+  for (const [z, w, h] of [[-0.95, 0.03, 0.022], [-0.3, 0.035, 0.026], [0.0, 0.035, 0.026], [0.45, 0.03, 0.02], [0.86, 0.03, 0.018]]) {
+    add(new THREE.Mesh(hullCollar(z, w, h), hullDark));
   }
-
-  // Ponte di comando + cupola con nervature
-  const commandDeck = add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 48, 28), hull), 0, 0.1, 0.72);
-  commandDeck.scale.set(0.92, 0.72, 1.45);
-
-  const canopy = new THREE.Group();
-  canopy.position.set(0, 0.2, 0.82);
-  canopy.scale.set(0.78, 0.52, 1.35);
-  exterior.add(canopy);
-  canopy.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 48, 28), glass));
-  const ribGeo = r => new THREE.TorusGeometry(r, 0.007, 6, 48, Math.PI);
-  for (const z of [-0.1, 0, 0.1]) {
-    const rib = new THREE.Mesh(ribGeo(Math.sqrt(0.192 * 0.192 - z * z)), hullDark);
-    rib.position.z = z;
-    canopy.add(rib);
-  }
-  const spine = new THREE.Mesh(ribGeo(0.192), hullDark);
-  spine.rotation.y = Math.PI / 2;
-  canopy.add(spine);
-
-  // Anelli strutturali
+  // Anelli strutturali (accento)
   for (const z of [-0.86, -0.62, 0.3, 0.6]) {
     add(new THREE.Mesh(new THREE.TorusGeometry(hullRadius(z) + 0.004, 0.016, 12, 64), accent), 0, 0, z);
   }
 
+  // Bulloni lungo i giunti delle placche (istanziati)
+  {
+    const bz = [-0.98, -0.86, -0.62, -0.31, -0.1, 0.29, 0.6, 0.9];
+    const N = 36;
+    exterior.add(makeInstanced(new THREE.SphereGeometry(1, 6, 4), trussMat, bz.length * N, (i, d) => {
+      const z = bz[Math.floor(i / N)];
+      const a = ((i % N) / N) * TAU;
+      const r = hullRadius(z) + 0.013;
+      d.position.set(Math.cos(a) * r, Math.sin(a) * r, z);
+      d.scale.setScalar(0.0045);
+    }));
+  }
+
+  // Decal: griglie, sportelli, marcature
+  if (T.vent) {
+    const ventItems = [];
+    for (const z of [-0.78, 0.45]) {
+      for (const a of [0.9, Math.PI - 0.9, -0.9, -(Math.PI - 0.9)]) ventItems.push([z, a, 0.12, 0.06, 0.007]);
+    }
+    exterior.add(decalMesh(decalMat(T.vent), ventItems));
+  }
+  if (T.hatch) {
+    const hatchItems = [];
+    for (const [z, a] of [[0.0, 1.0], [0.4, 1.0], [-0.45, -1.0], [-0.9, 0.7], [-0.9, -0.7]]) {
+      hatchItems.push([z, a, 0.09, 0.09, 0.007]);
+      hatchItems.push([z, Math.PI - a, 0.09, 0.09, 0.007]);
+    }
+    exterior.add(decalMesh(decalMat(T.hatch), hatchItems));
+  }
+  if (T.mark) {
+    exterior.add(decalMesh(decalMat(T.mark, { transparent: true, depthWrite: false }), [
+      [-0.45, 0.55, 0.36, 0.09, 0.008],
+      [-0.45, Math.PI - 0.55, 0.36, 0.09, 0.008],
+    ]));
+  }
+
+  // Condotti e tubazioni lungo lo scafo
+  {
+    const pipeRanges = [[-0.94, -0.66], [-0.6, -0.34], [0.0, 0.28], [0.62, 0.88]];
+    for (const a of [1.25, Math.PI - 1.25, -1.25, -(Math.PI - 1.25)]) {
+      pipeRanges.forEach(([z0, z1], k) => {
+        exterior.add(hullPipe(a, z0, z1, 0.02, k % 2 ? 0.007 : 0.009, k % 2 ? gold : trussMat));
+        for (const z of [z0, z1]) {
+          const r = hullRadius(z) + 0.02;
+          add(new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), hullDark), Math.cos(a) * r, Math.sin(a) * r, z);
+        }
+      });
+    }
+  }
+
   // Greeble (dettagli di superficie) istanziati
-  exterior.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hullDark, 70, (i, d) => {
+  const onHull = () => {
     let z, a;
     do {
       z = -0.95 + rnd() * 1.8;
       a = rnd() * TAU;
     } while ((z > 0.3 && Math.sin(a) > 0.2) || Math.abs(z + 0.18) < 0.16 || Math.abs(Math.sin(a)) < 0.3);
+    return [z, a];
+  };
+  exterior.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hullDark, 50, (i, d) => {
+    const [z, a] = onHull();
     const sx = 0.03 + rnd() * 0.07;
     const sy = 0.012 + rnd() * 0.03;
     const sz = 0.04 + rnd() * 0.14;
@@ -696,6 +888,26 @@ export function createShip() {
     d.position.set(Math.cos(a) * r, Math.sin(a) * r, z);
     d.rotation.z = a - Math.PI / 2;
     d.scale.set(sx, sy, sz);
+  }));
+  // Indicatori di stato (piccoli LED colorati)
+  exterior.add(makeInstanced(new THREE.BoxGeometry(0.012, 0.012, 0.012), ledWhite, 48, (i, d) => {
+    const [z, a] = onHull();
+    const r = hullRadius(z) + 0.012;
+    d.position.set(Math.cos(a) * r, Math.sin(a) * r, z);
+    d.rotation.z = a - Math.PI / 2;
+    const p = rnd();
+    return p < 0.55 ? 0x33ff88 : p < 0.85 ? 0xffb347 : 0xff3344;
+  }));
+  // Antenne a frusta e sonde
+  exterior.add(makeInstanced(new THREE.CylinderGeometry(0.0025, 0.004, 1, 5), trussMat, 8, (i, d) => {
+    const a = 1.1 + (i % 4) * 0.28 + (i >= 4 ? 0 : 0);
+    const side = i < 4 ? 1 : -1;
+    const z = -0.93 + (i % 4) * 0.07;
+    const ang = side > 0 ? a : Math.PI - a;
+    const r = hullRadius(z) + 0.01;
+    const len = 0.1 + (i % 3) * 0.03;
+    d.position.set(Math.cos(ang) * (r + len * 0.5 * Math.cos(ang) * 0), Math.sin(ang) * r + len * 0.5, z);
+    d.scale.set(1, len, 1);
   }));
 
   // Oblò laterali dello scafo
@@ -718,195 +930,170 @@ export function createShip() {
     },
   ));
 
+  /* ----------------------- Prua / modulo di comando ----------------------- */
+  const noseProfile = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    noseProfile.push([0.207 * Math.sqrt(1 - 0.86 * t * t), 0.94 + t * 0.62]);
+  }
+  add(new THREE.Mesh(latheZ(noseProfile, 64), accent));
+  // Fasce di pannelli sull'ogiva
+  for (const z of [1.05, 1.2, 1.35]) {
+    add(new THREE.Mesh(new THREE.TorusGeometry(noseRadius(z) + 0.002, 0.005, 6, 48), hullDark), 0, 0, z);
+  }
+
+  // Porta di attracco
+  const dock = add(new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 40), hullDark), 0, 0, 1.585);
+  dock.rotation.x = Math.PI / 2;
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 10, 40), hull), 0, 0, 1.615);
+  add(new THREE.Mesh(new THREE.CircleGeometry(0.06, 32), new THREE.MeshStandardMaterial({ color: 0x0b1018, metalness: 0.6, roughness: 0.5 })), 0, 0, 1.6155);
+  exterior.add(makeInstanced(new THREE.BoxGeometry(0.014, 0.014, 0.01), ledWhite, 8, (i, d) => {
+    const a = (i / 8) * TAU;
+    d.position.set(Math.cos(a) * 0.085, Math.sin(a) * 0.085, 1.62);
+    return i % 2 ? 0xffb347 : 0x33ff88;
+  }));
+
+  // Sensori (star tracker) sull'ogiva
+  for (const side of [-1, 1]) {
+    const a = side * 0.9;
+    const r = 0.17;
+    const tracker = add(
+      new THREE.Mesh(roundedBoxGeometry(0.06, 0.05, 0.08, 0.012), hullDark),
+      Math.sin(a) * r, Math.cos(a) * r * 0.2 - 0.05, 1.18,
+    );
+    tracker.rotation.z = -a;
+    add(new THREE.Mesh(new THREE.CircleGeometry(0.018, 20), glass), tracker.position.x, tracker.position.y, 1.221);
+    // Fari di avvicinamento sull'ogiva
+    const fz = 1.0;
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 0.045), ledWhite), side * (noseRadius(fz) + 0.003), 0.02, fz);
+  }
+
+  // Torretta sensori elettro-ottici sotto il muso
+  add(new THREE.Mesh(new THREE.SphereGeometry(0.042, 20, 14), hullDark), 0, -0.212, 1.12);
+  add(new THREE.Mesh(new THREE.CircleGeometry(0.014, 16), glass), 0, -0.215, 1.162);
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.005, 6, 24), accent), 0, -0.2, 1.12).rotation.x = Math.PI / 2;
+
+  // Ponte di comando + cupola con nervature
+  const commandDeck = add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 48, 28), hull), 0, 0.1, 0.72);
+  commandDeck.scale.set(0.92, 0.72, 1.45);
+  const deckX = z => 0.22 * Math.sqrt(Math.max(0, 1 - ((z - 0.72) / 0.348) ** 2 - 0.013)) + 0.002;
+  for (const side of [-1, 1]) {
+    for (const z of [0.6, 0.72, 0.84, 0.96]) {
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.036, 0.08), windowGlow), side * deckX(z), 0.12, z);
+    }
+  }
+  const canopy = new THREE.Group();
+  canopy.position.set(0, 0.2, 0.82);
+  canopy.scale.set(0.78, 0.52, 1.35);
+  exterior.add(canopy);
+  canopy.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 48, 28), glass));
+  const ribGeo = r => new THREE.TorusGeometry(r, 0.007, 6, 48, Math.PI);
+  for (const z of [-0.1, 0, 0.1]) {
+    const rib = new THREE.Mesh(ribGeo(Math.sqrt(0.192 * 0.192 - z * z)), hullDark);
+    rib.position.z = z;
+    canopy.add(rib);
+  }
+  const spine = new THREE.Mesh(ribGeo(0.192), hullDark);
+  spine.rotation.y = Math.PI / 2;
+  canopy.add(spine);
+  // Sopracciglio corazzato sopra la cupola
+  const brow = add(new THREE.Mesh(roundedBoxGeometry(0.2, 0.025, 0.14, 0.008), armorDark), 0, 0.305, 1.0);
+  brow.rotation.x = -0.35;
+
   // Serbatoio in foglio d'oro (MLI) sotto lo scafo
   const tank = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.3, 8, 24), gold), 0, -0.27, 0.22);
   tank.rotation.x = Math.PI / 2;
   for (const z of [0.12, 0.32]) {
     add(new THREE.Mesh(new THREE.TorusGeometry(0.073, 0.008, 8, 32), hullDark), 0, -0.27, z);
   }
+  // Chiglia ventrale
+  add(new THREE.Mesh(roundedBoxGeometry(0.08, 0.05, 0.75, 0.012), armorDark), 0, -0.29, -0.55);
 
-  /* ---------------------- Anello abitativo rotante ---------------------- */
-  const habitatRing = new THREE.Group();
-  habitatRing.name = 'HabitatRing';
-  habitatRing.position.z = -0.18;
-  exterior.add(habitatRing);
-
-  const R = 0.72, r = 0.11;
-  habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(R, r, 24, 128), hullRing));
-  for (const rad of [R + r - 0.004, R - r + 0.004]) {
-    habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(rad, 0.012, 8, 128), hullDark));
-  }
-
-  // Mozzo
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.15, 48), hullDark);
-  hub.rotation.x = Math.PI / 2;
-  habitatRing.add(hub);
-  for (const z of [-0.075, 0.075]) {
-    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.012, 8, 64), accent);
-    lip.position.z = z;
-    habitatRing.add(lip);
-  }
-  // Nervature del mozzo
-  habitatRing.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hull, 24, (i, d) => {
-    const a = (i / 24) * TAU;
-    d.position.set(Math.cos(a) * 0.318, Math.sin(a) * 0.318, 0);
-    d.rotation.z = a;
-    d.scale.set(0.02, 0.03, 0.13);
-  }));
-
-  // Moduli abitativi, raggi e condotti
-  const v = (x, y, z) => new THREE.Vector3(x, y, z);
-  const moduleGeo = roundedBoxGeometry(0.26, 0.23, 0.3, 0.035);
-  const moduleWinGeo = new THREE.BoxGeometry(0.008, 0.05, 0.2);
-  const spokeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 12);
-  const conduitGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 8);
-  const collarGeo = new THREE.CylinderGeometry(0.034, 0.034, 1, 16);
-  const liftGeo = roundedBoxGeometry(0.07, 0.07, 0.07, 0.012);
-
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * TAU;
-    const ca = Math.cos(angle);
-    const sa = Math.sin(angle);
-
-    const module = new THREE.Mesh(moduleGeo, i % 2 ? accent : hullDark);
-    module.position.set(ca * R, sa * R, 0);
-    module.rotation.z = angle;
-    habitatRing.add(module);
-
-    const win = new THREE.Mesh(moduleWinGeo, windowGlow); // finestra panoramica esterna
-    win.position.x = 0.132;
-    module.add(win);
-
-    const a = v(ca * 0.32, sa * 0.32, 0);
-    const b = v(ca * (R - r + 0.01), sa * (R - r + 0.01), 0);
-    habitatRing.add(placeBetween(new THREE.Mesh(spokeGeo, trussMat), a, b));
-    for (const z of [-0.035, 0.035]) {
-      habitatRing.add(placeBetween(new THREE.Mesh(conduitGeo, hullDark), v(a.x, a.y, z), v(b.x, b.y, z)));
-    }
-    for (const t of [0.05, 0.95]) {
-      habitatRing.add(placeBetween(
-        new THREE.Mesh(collarGeo, hullDark),
-        a.clone().lerp(b, t - 0.03),
-        a.clone().lerp(b, t + 0.03),
-      ));
-    }
-    if (i % 2 === 0) { // cabina dell'ascensore sui raggi pari
-      const lift = new THREE.Mesh(liftGeo, accent);
-      lift.position.copy(a.clone().lerp(b, 0.55));
-      lift.rotation.z = angle;
-      habitatRing.add(lift);
-    }
-  }
-
-  // Oblò lungo l'anello (evitando i moduli)
-  const ringWin = [];
-  const step = TAU / 8;
-  for (let k = 0; k < 96; k++) {
-    const a = (k / 96) * TAU;
-    const frac = (a / step) % 1;
-    if (Math.min(frac, 1 - frac) * step < 0.2) continue;
-    for (const z of [-0.04, 0.04]) ringWin.push([a, z]);
-  }
-  habitatRing.add(makeInstanced(
-    new THREE.BoxGeometry(0.006, 0.026, 0.02),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
-    ringWin.length,
-    (i, d) => {
-      const [a, z] = ringWin[i];
-      const rr = R + Math.sqrt(r * r - z * z) + 0.001;
-      d.position.set(Math.cos(a) * rr, Math.sin(a) * rr, z);
-      d.rotation.z = a;
-      const p = rnd();
-      return p < 0.7 ? 0xbfefff : p < 0.88 ? 0xffe2a8 : 0x1f2937;
-    },
-  ));
-
-  /* ---------------------- Pannelli solari ---------------------- */
-  const panelGeo = new THREE.BoxGeometry(0.62, 0.016, 0.72);
-  const panelMats = [panelBack, panelBack, panelCells, panelBack, panelBack, panelBack]; // celle su +Y
-  const rimXGeo = new THREE.BoxGeometry(0.63, 0.024, 0.016);
-  const rimZGeo = new THREE.BoxGeometry(0.016, 0.024, 0.72);
-  const bracketGeo = new THREE.BoxGeometry(0.08, 0.03, 0.08);
-  const boomGeo = new THREE.CylinderGeometry(0.026, 0.026, 1, 12);
-
-  for (const side of [-1, 1]) {
-    const array = new THREE.Group();
-    array.name = side < 0 ? 'SolarArrayL' : 'SolarArrayR';
-    array.position.set(0, 0.08, -0.72);
-    exterior.add(array);
-
-    // Giunto rotante
-    const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.1, 32), hullDark);
-    joint.rotation.z = Math.PI / 2;
-    joint.position.x = side * 0.31;
-    array.add(joint);
-    const jointRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.01, 8, 32), accent);
-    jointRing.rotation.y = Math.PI / 2;
-    jointRing.position.x = side * 0.345;
-    array.add(jointRing);
-
-    // Trave
-    array.add(placeBetween(new THREE.Mesh(boomGeo, trussMat), v(side * 0.36, -0.03, 0), v(side * 2.7, -0.03, 0)));
-
-    // Pannelli
-    for (let i = 0; i < 3; i++) {
-      const p = new THREE.Group();
-      p.position.x = side * (1.05 + i * 0.64);
-      p.rotation.y = side * 0.04;
-      array.add(p);
-      p.add(new THREE.Mesh(panelGeo, panelMats));
-      for (const z of [-0.364, 0.364]) {
-        const rim = new THREE.Mesh(rimXGeo, trussMat);
-        rim.position.z = z;
-        p.add(rim);
+  /* ----------------------- Moduli scientifici ventrali ----------------------- */
+  {
+    const podGeo = new THREE.CapsuleGeometry(0.05, 0.26, 6, 16);
+    const barrelGeo = new THREE.CylinderGeometry(0.026, 0.03, 0.14, 16);
+    const finGeo = new THREE.BoxGeometry(0.1, 0.008, 0.2);
+    for (const side of [-1, 1]) {
+      const px = side * 0.175;
+      const py = -0.205;
+      const pod = new THREE.Group();
+      pod.position.set(px, py, 0.62);
+      exterior.add(pod);
+      const body = new THREE.Mesh(podGeo, titanium);
+      body.rotation.x = Math.PI / 2;
+      pod.add(body);
+      for (const z of [-0.1, 0.1]) add(new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.005, 8, 24), accent), 0, 0, z, pod);
+      const barrel = add(new THREE.Mesh(barrelGeo, hullDark), 0, 0, 0.25, pod);
+      barrel.rotation.x = Math.PI / 2;
+      add(new THREE.Mesh(new THREE.CircleGeometry(0.024, 20), glass), 0, 0, 0.322, pod);
+      add(new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.005, 6, 20), trussMat), 0, 0, 0.32, pod);
+      add(new THREE.Mesh(finGeo, radiatorMat), side * 0.09, -0.02, 0, pod);
+      for (const dz of [-0.1, 0.1]) {
+        exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(px, py, 0.62 + dz), v(px * 0.4, py * 0.4, 0.62 + dz)));
       }
-      for (const x of [-0.315, 0.315]) {
-        const rim = new THREE.Mesh(rimZGeo, trussMat);
-        rim.position.x = x;
-        p.add(rim);
-      }
-      const bracket = new THREE.Mesh(bracketGeo, hullDark);
-      bracket.position.y = -0.022;
-      p.add(bracket);
-    }
-
-    // Luci di navigazione (rossa a sinistra, verde a destra) + strobo
-    const navColor = side < 0 ? 0xff3344 : 0x33ff88;
-    const nav = new THREE.Mesh(
-      new THREE.SphereGeometry(0.03, 12, 8),
-      new THREE.MeshBasicMaterial({ color: navColor, toneMapped: false }),
-    );
-    nav.position.set(side * 2.72, -0.03, 0);
-    array.add(nav);
-    nav.add(glowSprite(navColor, 0.32, 0.8));
-    const strobe = glowSprite(0xffffff, 0.5);
-    strobe.position.set(side * 2.72, 0.02, 0);
-    array.add(strobe);
-    blinker(strobe, 1.4, side < 0 ? 0 : 0.5);
-  }
-
-  /* ---------------------- Radiatori ---------------------- */
-  const radPanelGeo = new THREE.BoxGeometry(0.72, 0.014, 0.5);
-  const pipeGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.74, 10);
-  const armGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 8);
-  for (const side of [-1, 1]) {
-    const rad = new THREE.Group();
-    rad.position.set(side * 0.48, -0.34, -0.55);
-    rad.rotation.z = side * 0.18;
-    exterior.add(rad);
-    rad.add(new THREE.Mesh(radPanelGeo, radiatorMat));
-    for (const z of [-0.255, 0.255]) {
-      const pipe = new THREE.Mesh(pipeGeo, trussMat);
-      pipe.rotation.z = Math.PI / 2;
-      pipe.position.z = z;
-      rad.add(pipe);
-    }
-    for (const z of [-0.7, -0.4]) {
-      exterior.add(placeBetween(new THREE.Mesh(armGeo, trussMat), v(side * 0.16, -0.22, z), v(side * 0.13, -0.41, z)));
     }
   }
 
-  /* ---------------------- Antenna e beacon ---------------------- */
+  /* ----------------------- Dorso: servizio, radar, sensori ----------------------- */
+  // Modulo di servizio / carico
+  add(new THREE.Mesh(roundedBoxGeometry(0.24, 0.12, 0.3, 0.02), titanium), 0, 0.33, -0.88);
+  for (let k = 0; k < 4; k++) add(new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.126, 0.012), armorDark), 0, 0.33, -1.0 + k * 0.08);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.006, 0.1), ledBlue), 0, 0.394, -0.88);
+
+  // Radar a schiera (phased array)
+  {
+    const arrMat = new THREE.MeshStandardMaterial({ map: T.array ?? null, color: T.array ? 0xffffff : 0x1d3a44, metalness: 0.4, roughness: 0.5 });
+    const frame = add(new THREE.Mesh(roundedBoxGeometry(0.24, 0.026, 0.22, 0.008), hullDark), 0, 0.325, -0.52);
+    frame.rotation.x = 0.28;
+    const face = add(new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.18), arrMat), 0, 0.341, -0.516);
+    face.rotation.x = -Math.PI / 2 + 0.28;
+    exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(-0.06, 0.26, -0.5), v(-0.06, 0.315, -0.53)));
+    exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(0.06, 0.26, -0.5), v(0.06, 0.315, -0.53)));
+  }
+
+  // Radar di ricerca rotante
+  {
+    const base = add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.03, 16), hullDark), 0.12, 0.255, -0.38);
+    const pivot = new THREE.Group();
+    pivot.position.set(0.12, 0.33, -0.38);
+    exterior.add(pivot);
+    exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(0.12, 0.27, -0.38), v(0.12, 0.325, -0.38)));
+    const bar = new THREE.Mesh(roundedBoxGeometry(0.22, 0.022, 0.03, 0.006), titanium);
+    pivot.add(bar);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.04), hullDark), 0, -0.012, 0, pivot);
+    bar.onBeforeRender = () => { pivot.rotation.y = performance.now() / 1500; };
+    base.castShadow = true;
+  }
+
+  // Albero magnetometrico a stadi telescopici
+  {
+    const mx = -0.12;
+    const mz = -0.42;
+    const stages = [[0.24, 0.34, 0.016], [0.34, 0.44, 0.012], [0.44, 0.54, 0.008]];
+    for (const [y0, y1, r] of stages) {
+      exterior.add(placeBetween(new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, 8), trussMat), v(mx, y0, mz), v(mx, y1, mz)));
+      add(new THREE.Mesh(new THREE.TorusGeometry(r + 0.003, 0.003, 6, 12), hullDark), mx, y1, mz).rotation.x = Math.PI / 2;
+    }
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), gold), mx, 0.56, mz);
+  }
+
+  // Parabole secondarie
+  const smallDish = (x, y, z, tilt) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.z = tilt;
+    exterior.add(g);
+    const pts = [];
+    for (let i = 0; i <= 10; i++) { const t = i / 10; pts.push(new THREE.Vector2(Math.max(0.07 * t, 0.0001), 0.025 * t * t)); }
+    add(new THREE.Mesh(new THREE.LatheGeometry(pts, 24), dishMat), 0, 0.03, 0, g);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.04, 8), hullDark), 0, 0.01, 0, g);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.05, 5), trussMat), 0, 0.06, 0, g);
+  };
+  smallDish(0.15, 0.245, 0.05, -0.5);
+  smallDish(-0.15, 0.245, 0.05, 0.5);
+
+  // Antenna principale e beacon
   exterior.add(placeBetween(
     new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 1, 10), trussMat),
     v(0, 0.22, 0.25), v(0, 0.74, 0.25),
@@ -914,8 +1101,6 @@ export function createShip() {
   const mastCollar = add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.04, 20), hullDark), 0, 0.25, 0.25);
   mastCollar.castShadow = true;
   add(new THREE.Mesh(roundedBoxGeometry(0.07, 0.04, 0.07, 0.01), hullDark), 0, 0.735, 0.25); // gimbal
-
-  // Parabola
   const dishPts = [];
   for (let i = 0; i <= 16; i++) {
     const t = i / 16;
@@ -949,6 +1134,233 @@ export function createShip() {
     };
   }
 
+  /* ---------------------- Anello abitativo rotante ---------------------- */
+  const habitatRing = new THREE.Group();
+  habitatRing.name = 'HabitatRing';
+  habitatRing.position.z = -0.18;
+  exterior.add(habitatRing);
+
+  const R = 0.72, r = 0.11;
+  habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(R, r, 24, 128), hullRing));
+  for (const rad of [R + r - 0.004, R - r + 0.004]) {
+    habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(rad, 0.012, 8, 128), hullDark));
+  }
+  // Strisce luminose di servizio sui fianchi dell'anello
+  for (const z of [-0.06, 0.06]) {
+    const rr = R + Math.sqrt(r * r - z * z) + 0.0005;
+    const strip = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.0028, 6, 128), ledBlue);
+    strip.position.z = z;
+    habitatRing.add(strip);
+  }
+  // Anello di irrigidimento interno
+  habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.01, 8, 96), trussMat));
+
+  // Mozzo
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.15, 48), hullDark);
+  hub.rotation.x = Math.PI / 2;
+  habitatRing.add(hub);
+  for (const z of [-0.075, 0.075]) {
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.012, 8, 64), accent);
+    lip.position.z = z;
+    habitatRing.add(lip);
+  }
+  habitatRing.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hull, 24, (i, d) => {
+    const a = (i / 24) * TAU;
+    d.position.set(Math.cos(a) * 0.318, Math.sin(a) * 0.318, 0);
+    d.rotation.z = a;
+    d.scale.set(0.02, 0.03, 0.13);
+  }));
+
+  // Moduli abitativi, raggi e condotti
+  const moduleGeo = roundedBoxGeometry(0.26, 0.23, 0.3, 0.035);
+  const moduleWinGeo = new THREE.BoxGeometry(0.008, 0.05, 0.2);
+  const spokeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 12);
+  const conduitGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 8);
+  const collarGeo = new THREE.CylinderGeometry(0.034, 0.034, 1, 16);
+  const liftGeo = roundedBoxGeometry(0.07, 0.07, 0.07, 0.012);
+  const portGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.02, 14);
+  for (let i = 0; i < 8; i++) {
+    const angle = (i / 8) * TAU;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const module = new THREE.Mesh(moduleGeo, i % 2 ? accent : hullDark);
+    module.position.set(ca * R, sa * R, 0);
+    module.rotation.z = angle;
+    habitatRing.add(module);
+    const win = new THREE.Mesh(moduleWinGeo, windowGlow); // finestra panoramica esterna
+    win.position.x = 0.132;
+    module.add(win);
+    // Porte di servizio sulle facce assiali del modulo
+    for (const z of [-0.155, 0.155]) {
+      const port = new THREE.Mesh(portGeo, titanium);
+      port.rotation.x = Math.PI / 2;
+      port.position.set(0, 0, z);
+      module.add(port);
+    }
+
+    const a = v(ca * 0.32, sa * 0.32, 0);
+    const b = v(ca * (R - r + 0.01), sa * (R - r + 0.01), 0);
+    habitatRing.add(placeBetween(new THREE.Mesh(spokeGeo, trussMat), a, b));
+    for (const z of [-0.035, 0.035]) {
+      habitatRing.add(placeBetween(new THREE.Mesh(conduitGeo, hullDark), v(a.x, a.y, z), v(b.x, b.y, z)));
+    }
+    for (const t of [0.05, 0.95]) {
+      habitatRing.add(placeBetween(
+        new THREE.Mesh(collarGeo, hullDark),
+        a.clone().lerp(b, t - 0.03), a.clone().lerp(b, t + 0.03),
+      ));
+    }
+    if (i % 2 === 0) { // cabina dell'ascensore sui raggi pari
+      const lift = new THREE.Mesh(liftGeo, accent);
+      lift.position.copy(a.clone().lerp(b, 0.55));
+      lift.rotation.z = angle;
+      habitatRing.add(lift);
+    }
+  }
+
+  // Nervature (costole) trasversali sul toro, evitando i moduli
+  {
+    const step = TAU / 8;
+    const ribPos = [];
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * TAU + TAU / 96;
+      const frac = (a / step) % 1;
+      if (Math.min(frac, 1 - frac) * step < 0.22) continue;
+      ribPos.push(a);
+    }
+    const ribTorus = new THREE.TorusGeometry(r + 0.003, 0.005, 6, 28);
+    ribTorus.rotateX(Math.PI / 2); // piano contenente radiale e asse Z
+    habitatRing.add(makeInstanced(ribTorus, hullDark, ribPos.length, (i, d) => {
+      const a = ribPos[i];
+      d.position.set(Math.cos(a) * R, Math.sin(a) * R, 0);
+      d.rotation.z = a;
+    }));
+  }
+
+  // Oblò lungo l'anello (evitando i moduli)
+  const ringWin = [];
+  const step = TAU / 8;
+  for (let k = 0; k < 96; k++) {
+    const a = (k / 96) * TAU;
+    const frac = (a / step) % 1;
+    if (Math.min(frac, 1 - frac) * step < 0.2) continue;
+    for (const z of [-0.04, 0.04]) ringWin.push([a, z]);
+  }
+  habitatRing.add(makeInstanced(
+    new THREE.BoxGeometry(0.006, 0.026, 0.02),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    ringWin.length,
+    (i, d) => {
+      const [a, z] = ringWin[i];
+      const rr = R + Math.sqrt(r * r - z * z) + 0.001;
+      d.position.set(Math.cos(a) * rr, Math.sin(a) * rr, z);
+      d.rotation.z = a;
+      const p = rnd();
+      return p < 0.7 ? 0xbfefff : p < 0.88 ? 0xffe2a8 : 0x1f2937;
+    },
+  ));
+
+  /* ---------------------- Pannelli solari articolati ---------------------- */
+  const panelGeo = new THREE.BoxGeometry(0.62, 0.016, 0.72);
+  const panelMats = [panelBack, panelBack, panelCells, panelBack, panelBack, panelBack]; // celle su +Y
+  const rimXGeo = new THREE.BoxGeometry(0.63, 0.024, 0.016);
+  const rimZGeo = new THREE.BoxGeometry(0.016, 0.024, 0.72);
+  const bracketGeo = new THREE.BoxGeometry(0.08, 0.03, 0.08);
+  const boomGeo = new THREE.CylinderGeometry(0.026, 0.026, 1, 12);
+  const hingeGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.72, 10);
+  for (const side of [-1, 1]) {
+    const array = new THREE.Group();
+    array.name = side < 0 ? 'SolarArrayL' : 'SolarArrayR';
+    array.position.set(0, 0.08, -0.72);
+    exterior.add(array);
+
+    // Giunto rotante con scatola di alloggiamento
+    const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.1, 32), hullDark);
+    joint.rotation.z = Math.PI / 2;
+    joint.position.x = side * 0.31;
+    array.add(joint);
+    const jointRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.01, 8, 32), accent);
+    jointRing.rotation.y = Math.PI / 2;
+    jointRing.position.x = side * 0.345;
+    array.add(jointRing);
+    array.add(add(new THREE.Mesh(roundedBoxGeometry(0.1, 0.1, 0.14, 0.015), titanium), side * 0.385, -0.01, 0, array));
+
+    // Trave
+    array.add(placeBetween(new THREE.Mesh(boomGeo, trussMat), v(side * 0.36, -0.03, 0), v(side * 2.7, -0.03, 0)));
+
+    // Pannelli
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Group();
+      p.position.x = side * (1.05 + i * 0.64);
+      p.rotation.y = side * 0.04;
+      array.add(p);
+      p.add(new THREE.Mesh(panelGeo, panelMats));
+      for (const z of [-0.364, 0.364]) {
+        const rim = new THREE.Mesh(rimXGeo, trussMat);
+        rim.position.z = z;
+        p.add(rim);
+      }
+      for (const x of [-0.315, 0.315]) {
+        const rim = new THREE.Mesh(rimZGeo, trussMat);
+        rim.position.x = x;
+        p.add(rim);
+      }
+      const bracket = new THREE.Mesh(bracketGeo, hullDark);
+      bracket.position.y = -0.022;
+      p.add(bracket);
+    }
+    // Cerniere di articolazione tra i pannelli
+    for (let i = 0; i < 4; i++) {
+      const hinge = new THREE.Mesh(hingeGeo, hullDark);
+      hinge.rotation.x = Math.PI / 2;
+      hinge.position.set(side * (1.05 + i * 0.64 - 0.32), 0.003, 0);
+      hinge.rotation.set(Math.PI / 2, 0, 0);
+      array.add(hinge);
+    }
+    // Tiranti dal giunto al primo pannello
+    for (const z of [-0.33, 0.33]) {
+      array.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(side * 0.4, -0.01, 0), v(side * 0.73, 0.0, z)));
+    }
+
+    // Luci di navigazione (rossa a sinistra, verde a destra) + strobo
+    const navColor = side < 0 ? 0xff3344 : 0x33ff88;
+    const nav = new THREE.Mesh(
+      new THREE.SphereGeometry(0.03, 12, 8),
+      new THREE.MeshBasicMaterial({ color: navColor, toneMapped: false }),
+    );
+    nav.position.set(side * 2.72, -0.03, 0);
+    array.add(nav);
+    nav.add(glowSprite(navColor, 0.32, 0.8));
+    const strobe = glowSprite(0xffffff, 0.5);
+    strobe.position.set(side * 2.72, 0.02, 0);
+    array.add(strobe);
+    blinker(strobe, 1.4, side < 0 ? 0 : 0.5);
+  }
+
+  /* ---------------------- Radiatori ---------------------- */
+  const radPanelGeo = new THREE.BoxGeometry(0.72, 0.014, 0.5);
+  const pipeGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.74, 10);
+  const armGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 8);
+  for (const side of [-1, 1]) {
+    const rad = new THREE.Group();
+    rad.position.set(side * 0.48, -0.34, -0.55);
+    rad.rotation.z = side * 0.18;
+    exterior.add(rad);
+    rad.add(new THREE.Mesh(radPanelGeo, radiatorMat));
+    for (const z of [-0.255, 0.255]) {
+      const pipe = new THREE.Mesh(pipeGeo, trussMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.z = z;
+      rad.add(pipe);
+    }
+    for (const x of [-0.24, 0, 0.24]) { // traversine di irrigidimento
+      add(new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.02, 0.5), trussMat), x, 0, 0, rad);
+    }
+    for (const z of [-0.7, -0.4]) {
+      exterior.add(placeBetween(new THREE.Mesh(armGeo, trussMat), v(side * 0.16, -0.22, z), v(side * 0.13, -0.41, z)));
+    }
+  }
+
   /* ---------------------- RCS (propulsori di assetto) ---------------------- */
   const rcsBodyGeo = roundedBoxGeometry(0.06, 0.035, 0.06, 0.008);
   const rcsNozGeo = new THREE.CylinderGeometry(0.012, 0.006, 0.026, 10);
@@ -979,27 +1391,21 @@ export function createShip() {
   /* ---------------------- Motori e fiamme ---------------------- */
   const flames = [];
   const flameMat = new THREE.MeshBasicMaterial({
-    color: 0x7dd3fc,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.38,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: false,
+    color: 0x7dd3fc, vertexColors: true, transparent: true, opacity: 0.38,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
   });
   const BASE_FLAME_OPACITY = flameMat.opacity;
-  const flameGeo = flameGeometry(0.14, 0.95, -0.475, 0.85); // stesso ingombro del vecchio ConeGeometry
+  const flameGeo = flameGeometry(0.14, 0.95, -0.475, 0.85);
   const coreGeo = flameGeometry(0.07, 0.55, -0.475, 1.25);
-
   const nacelleGeo = latheZ([
-    [0.0, -1.13], [0.13, -1.13], [0.148, -1.09], [0.155, -1.0],
-    [0.15, -0.9], [0.125, -0.84], [0.07, -0.805], [0.0, -0.8],
+    [0.0, -1.13], [0.13, -1.13], [0.148, -1.09], [0.155, -1.0], [0.15, -0.9], [0.125, -0.84], [0.07, -0.805], [0.0, -0.8],
   ], 40);
-  const bellGeo = latheZ([
-    [0.17, -1.36], [0.152, -1.31], [0.128, -1.25], [0.1, -1.18], [0.08, -1.13], [0.074, -1.1],
-  ], 40);
+  const bellPts = [[0.17, -1.36], [0.152, -1.31], [0.128, -1.25], [0.1, -1.18], [0.08, -1.13], [0.074, -1.1]];
+  const bellGeo = latheZ(bellPts, 40);
+  const linerGeo = latheZ(bellPts.map(([rr, z]) => [rr * 0.9, z]), 40);
   const throatMat = new THREE.MeshBasicMaterial({ color: 0xbfefff, toneMapped: false });
   const actuatorGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 8);
+  const finGeo = new THREE.BoxGeometry(0.05, 0.008, 0.14);
 
   const engineLight = new THREE.PointLight(0x66ccff, 0.65, 1.1);
   engineLight.position.set(0, 0, -1.45);
@@ -1008,18 +1414,53 @@ export function createShip() {
   // Piastra di spinta posteriore
   const thrustPlate = add(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.05, 32), hullDark), 0, 0, -1.04);
   thrustPlate.rotation.x = Math.PI / 2;
+  // Ugello ausiliario centrale
+  add(new THREE.Mesh(latheZ([[0.06, -1.2], [0.05, -1.17], [0.04, -1.1], [0.036, -1.06]], 24), nozzleMat));
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.054, 0.005, 6, 24), ledCyan), 0, 0, -1.19);
 
   for (const side of [-1, 1]) {
     const x = side * 0.3;
     const y = -0.03;
-
     add(new THREE.Mesh(nacelleGeo, hull), x, y, 0);
     add(new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.012, 8, 48), accent), x, y, -0.97);
     add(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.008, 8, 48), accent), x, y, -1.06);
+    add(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.007, 8, 48), hullDark), x, y, -0.86);
     add(new THREE.Mesh(bellGeo, nozzleMat), x, y, 0);
+    add(new THREE.Mesh(linerGeo, linerMat), x, y, 0);
     add(new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.01, 8, 48), hullDark), x, y, -1.36);
     const throat = add(new THREE.Mesh(new THREE.CircleGeometry(0.076, 32), throatMat), x, y, -1.102);
     throat.rotation.y = Math.PI; // rivolto all'indietro
+    // Iniettori concentrici sulla gola
+    for (const rr of [0.03, 0.055]) {
+      add(new THREE.Mesh(new THREE.TorusGeometry(rr, 0.004, 6, 32), hullDark), x, y, -1.105).rotation.y = Math.PI;
+    }
+    // Anelli luminosi interni e nervature di raffreddamento esterne
+    for (const [z, rr] of [[-1.18, 0.1], [-1.25, 0.128], [-1.31, 0.152]]) {
+      add(new THREE.Mesh(new THREE.TorusGeometry(rr * 0.88, 0.004, 6, 40), ledCyan), x, y, z);
+      add(new THREE.Mesh(new THREE.TorusGeometry(rr + 0.004, 0.006, 6, 40), hullDark), x, y, z);
+    }
+    // Alette di raffreddamento sulla gondola
+    exterior.add(makeInstanced(finGeo, titanium, 12, (i, d) => {
+      const a = (i / 12) * TAU;
+      d.position.set(x + Math.cos(a) * 0.178, y + Math.sin(a) * 0.178, -0.93);
+      d.rotation.z = a;
+    }));
+    // Linee di alimentazione propellente
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * TAU + 0.5;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      exterior.add(new THREE.Mesh(tubeGeo([
+        v(x + c * 0.15, y + s * 0.15, -0.82),
+        v(x + c * 0.166, y + s * 0.166, -0.95),
+        v(x + c * 0.16, y + s * 0.16, -1.07),
+        v(x + c * 0.11, y + s * 0.11, -1.14),
+      ], 0.007, 6, 24), gold));
+      add(new THREE.Mesh(roundedBoxGeometry(0.04, 0.03, 0.04, 0.008), hullDark), x + c * 0.15, y + s * 0.15, -0.85).rotation.z = a;
+    }
+    // Tiranti di collegamento scafo-gondola
+    exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(side * 0.12, 0.26, -0.8), v(x, y + 0.13, -1.0)));
+    exterior.add(placeBetween(new THREE.Mesh(strutGeo, trussMat), v(side * 0.12, -0.26, -0.8), v(x, y - 0.13, -1.0)));
 
     // Attuatori del gimbal
     for (const dy of [-0.07, 0.07]) {
@@ -1038,26 +1479,19 @@ export function createShip() {
 
     // Nucleo caldo e "shock diamonds": figli della fiamma, seguono scala/visibilità
     const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xe6f9ff,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
+      color: 0xe6f9ff, vertexColors: true, transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
     });
     const core = new THREE.Mesh(coreGeo, coreMat);
     core.renderOrder = 4;
     core.raycast = () => {};
     flame.add(core);
-
     const diamonds = [[-0.3, 0.13], [-0.12, 0.1], [0.05, 0.07]].map(([yy, s]) => {
       const d = glowSprite(0xcff4ff, s, 0.5);
       d.position.y = yy;
       flame.add(d);
       return d;
     });
-
     core.onBeforeRender = () => {
       const k = (flame.material?.opacity ?? BASE_FLAME_OPACITY) / BASE_FLAME_OPACITY;
       coreMat.opacity = Math.min(1, 0.85 * k);
@@ -1070,9 +1504,7 @@ export function createShip() {
     exterior.add(exhaustGlow);
     if (exhaustGlow.material) {
       exhaustGlow.onBeforeRender = () => {
-        const k = flame.visible
-          ? (flame.material?.opacity ?? BASE_FLAME_OPACITY) / BASE_FLAME_OPACITY
-          : 0;
+        const k = flame.visible ? (flame.material?.opacity ?? BASE_FLAME_OPACITY) / BASE_FLAME_OPACITY : 0;
         exhaustGlow.material.opacity = Math.min(1, 0.6 * k);
         exhaustGlow.scale.setScalar(0.55 * (0.6 + 0.4 * flame.scale.y));
         engineLight.intensity = 0.65 * k;
@@ -1082,11 +1514,11 @@ export function createShip() {
 
   // Strobo di coda e ventrale
   const tailStrobe = glowSprite(0xffffff, 0.45);
-  tailStrobe.position.set(0, 0, -1.08);
+  tailStrobe.position.set(0, 0.1, -1.08);
   exterior.add(tailStrobe);
   blinker(tailStrobe, 1.4, 0.25);
   const bellyStrobe = glowSprite(0xff5566, 0.35);
-  bellyStrobe.position.set(0, -0.29, -0.3);
+  bellyStrobe.position.set(0, -0.34, -0.3);
   exterior.add(bellyStrobe);
   blinker(bellyStrobe, 2.2, 0.6, 0.12);
 
@@ -1102,24 +1534,22 @@ export function createShip() {
 }
 
 /* =============================================================================
- *  CABINA DI PILOTAGGIO
- *  Posizioni e orientamenti degli elementi principali identici all'originale.
+ * CABINA DI PILOTAGGIO
+ * Posizioni e orientamenti degli elementi principali identici all'originale.
  * ============================================================================= */
-
 function createCockpit() {
   const T = getTextures();
   const cockpit = new THREE.Group();
   cockpit.name = 'CockpitInterior';
 
   // Materiali opachi: niente riflessi bruciati da luci vicine o environment map
-  const matte = (color, metalness, roughness, extra = {}) =>
-    new THREE.MeshStandardMaterial({
-		color: new THREE.Color(color).multiplyScalar(0.55),
-		metalness: Math.min(metalness, 0.15),
-		roughness: Math.max(roughness, 0.8),
-		envMapIntensity: 0.05,
-		...extra,
-    });
+  const matte = (color, metalness, roughness, extra = {}) => new THREE.MeshStandardMaterial({
+    color: new THREE.Color(color).multiplyScalar(0.55),
+    metalness: Math.min(metalness, 0.15),
+    roughness: Math.max(roughness, 0.8),
+    envMapIntensity: 0.05,
+    ...extra,
+  });
   const frameMat = matte(0x1a2230, 0.25, 0.78);
   const panelMat = matte(0x222b38, 0.2, 0.8);
   const trimMat = matte(0x3b4554, 0.35, 0.6);
@@ -1165,10 +1595,8 @@ function createCockpit() {
   // Cruscotto: inclinato verso il pilota; schermi e pulsanti montati SULLA faccia frontale
   const dash = add(new THREE.Mesh(roundedBoxGeometry(1.55, 0.56, 0.12, 0.03), panelMat), 0, -0.32, 1.0, 0.6);
   const FACE = -0.067; // appena davanti alla faccia rivolta al pilota (z locale -0.06)
-
   add(new THREE.Mesh(roundedBoxGeometry(1.6, 0.035, 0.18, 0.012), trimMat), 0, 0.29, 0, 0, 0, 0, dash);
   add(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.006, 0.006), ledMat), 0, 0.255, -0.063, 0, 0, 0, dash);
-
   add(screen(0.48, 0.27, screenMats[0]), -0.43, 0.09, FACE, 0, Math.PI, 0, dash);
   add(screen(0.52, 0.3, screenMats[1]), 0.08, 0.09, FACE, 0, Math.PI, 0, dash);
   add(screen(0.34, 0.24, screenMats[2]), 0.55, 0.09, FACE, 0, Math.PI, 0, dash);
@@ -1184,10 +1612,7 @@ function createCockpit() {
     new THREE.CylinderGeometry(0.018, 0.016, 0.014, 20),
     new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     18,
-    (i, d) => {
-      placeBtn(-0.07)(i, d);
-      return btnColors[i % 4];
-    },
+    (i, d) => { placeBtn(-0.07)(i, d); return btnColors[i % 4]; },
   ));
 
   // Console laterali con schermo e interruttori
@@ -1216,12 +1641,7 @@ function createCockpit() {
   // HUD olografici (uno per pilota, ai lati del montante centrale)
   if (T.hud) {
     const hudMat = new THREE.MeshBasicMaterial({
-      map: T.hud,
-      transparent: true,
-      opacity: 0.6,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
+      map: T.hud, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
     });
     for (const x of [-0.42, 0.42]) add(screen(0.5, 0.31, hudMat, false), x, 0.24, 1.0);
   }
@@ -1241,18 +1661,36 @@ function createCockpit() {
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 8), trimMat), s * 0.05, 0.16, 0, 0.4, 0, 0, ped);
     add(new THREE.Mesh(roundedBoxGeometry(0.05, 0.025, 0.03, 0.008), accentMat), s * 0.05, 0.228, 0.028, 0, 0, 0, ped);
   }
-  
-  
-  
-   /* ---------------- Guscio della cabina (geometria custom) ---------------- */
+  // Proiettore olografico sul piedistallo
+  add(new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.02, 20), trimMat), 0, 0.118, -0.1, 0, 0, 0, ped);
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.004, 6, 24), ledMat), 0, 0.13, -0.1, Math.PI / 2, 0, 0, ped);
+  const holoCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.06, 0.14, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0x5eead4, transparent: true, opacity: 0.08, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    }),
+  );
+  holoCone.raycast = () => {};
+  add(holoCone, 0, 0.2, -0.1, 0, 0, 0, ped);
+  // Interruttori sul fianco anteriore del piedistallo
+  ped.add(makeInstanced(
+    new THREE.BoxGeometry(0.02, 0.012, 0.012),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    6,
+    (i, d) => {
+      d.position.set(-0.075 + i * 0.03, 0.112, 0.12);
+      return btnColors[i % 4];
+    },
+  ));
+
+  /* ---------------- Guscio della cabina (geometria custom) ---------------- */
   const CAB = { x: 0.96, floor: -0.78, ceil: 0.96, front: 1.06, rear: -1.3 };
   const SHOW_SEATS = true;
-
   const depth = CAB.front - CAB.rear;
   const midZ = (CAB.front + CAB.rear) / 2;
   const height = CAB.ceil - CAB.floor;
   const midY = (CAB.ceil + CAB.floor) / 2;
-
   const plate = plateTexture();
   const wallMat = matte(0x2b3545, 0.35, 0.62, { bumpMap: T.hullBump ?? null, bumpScale: 0.6 });
   const wallMatDS = wallMat.clone();
@@ -1277,6 +1715,18 @@ function createCockpit() {
   for (const s of [-1, 1]) {
     add(new THREE.Mesh(roundedBoxGeometry(0.2, 0.012, depth * 0.7, 0.005), softLight), s * 0.38, CAB.ceil + 0.026, midZ - 0.1);
   }
+
+  // Pannello sopraelevato con indicatori
+  add(new THREE.Mesh(roundedBoxGeometry(0.8, 0.05, 0.46, 0.015), panelMat), 0, CAB.ceil - 0.02, 0.5);
+  cockpit.add(makeInstanced(
+    new THREE.BoxGeometry(0.03, 0.006, 0.03),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    16,
+    (i, d) => {
+      d.position.set(-0.3 + (i % 8) * 0.085, CAB.ceil - 0.048, 0.4 + Math.floor(i / 8) * 0.12);
+      return btnColors[i % 4];
+    },
+  ));
 
   // Tubazioni lungo gli spigoli alti, con fascette di fissaggio
   const clampGeo = new THREE.TorusGeometry(0.026, 0.008, 8, 20);
@@ -1339,7 +1789,23 @@ function createCockpit() {
     d.position.set(0, CAB.floor + 0.35 + i * 0.5, CAB.rear + 0.03);
   }));
 
-  // Cornice del finestrino: un'unica estrusione con foro sagomato (sostituisce raccordi e fasce)
+  // Rack elettronici ai lati del portello, con LED di stato
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(roundedBoxGeometry(0.22, 1.2, 0.12, 0.015), panelMat), s * 0.68, CAB.floor + 0.62, CAB.rear + 0.1);
+  }
+  cockpit.add(makeInstanced(
+    new THREE.BoxGeometry(0.03, 0.012, 0.006),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    24,
+    (i, d) => {
+      const s = i < 12 ? -1 : 1;
+      const k = i % 12;
+      d.position.set(s * 0.68 + ((k % 3) - 1) * 0.06, CAB.floor + 0.2 + Math.floor(k / 3) * 0.26, CAB.rear + 0.165);
+      return btnColors[(i * 7) % 4];
+    },
+  ));
+
+  // Cornice del finestrino: un'unica estrusione con foro sagomato
   const frameOuter = new THREE.Shape();
   frameOuter.moveTo(-1.0, -0.82);
   frameOuter.lineTo(1.0, -0.82);
@@ -1364,8 +1830,8 @@ function createCockpit() {
     new THREE.Mesh(
       new THREE.PlaneGeometry(1.75, 1.38),
       new THREE.MeshStandardMaterial({
-        color: 0x9fd8ff, metalness: 0, roughness: 0.05, transparent: true,
-        opacity: 0.05, depthWrite: false, side: THREE.DoubleSide,
+        color: 0x9fd8ff, metalness: 0, roughness: 0.05, transparent: true, opacity: 0.05,
+        depthWrite: false, side: THREE.DoubleSide,
       }),
     ),
     0, 0.18, CAB.front + 0.02,
@@ -1412,7 +1878,6 @@ function createCockpit() {
       }
     }
   }
-  
 
   // Luci: sopra/dietro il pilota, morbide, lontane dai montanti
   const cockpitLight = new THREE.PointLight(0x9be7ff, 0.12, 2.2, 2);
@@ -1426,9 +1891,8 @@ function createCockpit() {
 }
 
 /* =============================================================================
- *  TRAIETTORIA (invariata)
+ * TRAIETTORIA (invariata)
  * ============================================================================= */
-
 export function createTrajectoryLine(points) {
   const geometry = new THREE.BufferGeometry().setFromPoints(points);
   const material = new THREE.LineBasicMaterial({
@@ -1440,4 +1904,3 @@ export function createTrajectoryLine(points) {
   line.name = 'MissionTrajectory';
   return line;
 }
-  
