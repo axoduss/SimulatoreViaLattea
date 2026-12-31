@@ -1010,19 +1010,22 @@ function createCockpit() {
   const cockpit = new THREE.Group();
   cockpit.name = 'CockpitInterior';
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.65, roughness: 0.38 });
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.45, roughness: 0.5 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.7, roughness: 0.3 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0xff7a2f, roughness: 0.35, emissive: 0x2a0c00 });
-  const gripMat = new THREE.MeshStandardMaterial({ color: 0x0b0f17, metalness: 0.1, roughness: 0.85 });
-  const ledMat = new THREE.MeshBasicMaterial({ color: 0x5eead4, toneMapped: false });
+  // Materiali opachi: niente riflessi bruciati da luci vicine o environment map
+  const matte = (color, metalness, roughness, extra = {}) =>
+    new THREE.MeshStandardMaterial({ color, metalness, roughness, envMapIntensity: 0.25, ...extra });
+  const frameMat = matte(0x1a2230, 0.25, 0.78);
+  const panelMat = matte(0x222b38, 0.2, 0.8);
+  const trimMat = matte(0x3b4554, 0.35, 0.6);
+  const accentMat = matte(0xff7a2f, 0.1, 0.55, { emissive: 0x1a0700 });
+  const gripMat = matte(0x0b0f17, 0.05, 0.9);
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x1f8f86, toneMapped: false });
 
   const fallback = [0x0ea5e9, 0x22c55e, 0xf59e0b];
   const screenMats = fallback.map((color, i) => {
     const map = T.screens?.[i] ?? null;
     return new THREE.MeshBasicMaterial({
       map,
-      color: map ? 0xffffff : color,
+      color: map ? 0xd0d0d0 : color, // leggermente attenuati per evitare bloom eccessivo
       transparent: true,
       opacity: map ? 0.97 : 0.42,
       toneMapped: false,
@@ -1052,35 +1055,30 @@ function createCockpit() {
     return g;
   };
 
-  // Cruscotto principale
-  const dash = add(new THREE.Mesh(roundedBoxGeometry(1.55, 0.42, 0.16, 0.035), panelMat), 0, -0.48, 1.05, -0.28);
-  const lip = new THREE.Mesh(roundedBoxGeometry(1.6, 0.035, 0.22, 0.012), trimMat);
-  lip.position.y = 0.215;
-  dash.add(lip);
-  for (const z of [-0.112, 0.112]) {
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.006, 0.006), ledMat);
-    strip.position.set(0, 0.2, z);
-    dash.add(strip);
-  }
+  // Cruscotto: inclinato verso il pilota; schermi e pulsanti montati SULLA faccia frontale
+  const dash = add(new THREE.Mesh(roundedBoxGeometry(1.55, 0.56, 0.12, 0.03), panelMat), 0, -0.55, 1.02, 0.35);
+  const FACE = -0.067; // appena davanti alla faccia rivolta al pilota (z locale -0.06)
 
-  // Schermi principali
-  add(screen(0.48, 0.27, screenMats[0]), -0.43, -0.38, 1.145, -0.28);
-  add(screen(0.52, 0.3, screenMats[1]), 0.08, -0.36, 1.15, -0.28);
-  add(screen(0.34, 0.24, screenMats[2]), 0.55, -0.4, 1.14, -0.28);
+  add(new THREE.Mesh(roundedBoxGeometry(1.6, 0.035, 0.18, 0.012), trimMat), 0, 0.29, 0, 0, 0, 0, dash);
+  add(new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.006, 0.006), ledMat), 0, 0.255, -0.063, 0, 0, 0, dash);
 
-  // Pulsanti con ghiera (istanziati)
-  const btnColors = [0x38bdf8, 0x4ade80, 0xfbbf24, 0xf87171];
-  const placeBtn = (i, d) => {
-    d.position.set(-0.62 + (i % 9) * 0.14, -0.62 + Math.floor(i / 9) * 0.09, 1.13);
-    d.rotation.x = Math.PI / 2 - 0.28;
+  add(screen(0.48, 0.27, screenMats[0]), -0.43, 0.09, FACE, 0, Math.PI, 0, dash);
+  add(screen(0.52, 0.3, screenMats[1]), 0.08, 0.09, FACE, 0, Math.PI, 0, dash);
+  add(screen(0.34, 0.24, screenMats[2]), 0.55, 0.09, FACE, 0, Math.PI, 0, dash);
+
+  // Pulsanti con ghiera (istanziati) sotto gli schermi
+  const btnColors = [0x2a9fd6, 0x3fbf6e, 0xd9a520, 0xd65a5a];
+  const placeBtn = z => (i, d) => {
+    d.position.set(-0.56 + (i % 9) * 0.14, -0.14 - Math.floor(i / 9) * 0.08, z);
+    d.rotation.x = -Math.PI / 2; // asse del cilindro verso il pilota
   };
-  cockpit.add(makeInstanced(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 20), trimMat, 18, placeBtn));
-  cockpit.add(makeInstanced(
+  dash.add(makeInstanced(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 20), trimMat, 18, placeBtn(-0.064)));
+  dash.add(makeInstanced(
     new THREE.CylinderGeometry(0.018, 0.016, 0.014, 20),
     new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
     18,
     (i, d) => {
-      placeBtn(i, d);
+      placeBtn(-0.07)(i, d);
       return btnColors[i % 4];
     },
   ));
@@ -1104,9 +1102,8 @@ function createCockpit() {
   add(new THREE.Mesh(roundedBoxGeometry(0.09, 1.35, 0.09, 0.02), frameMat), 0.82, 0.18, 1.02, 0, 0, 0.18);
   add(new THREE.Mesh(roundedBoxGeometry(0.07, 1.05, 0.07, 0.015), frameMat), 0, 0.42, 1.08);
   const arch = add(new THREE.Mesh(roundedBoxGeometry(1.78, 0.1, 0.1, 0.02), frameMat), 0, 0.82, 1.0);
-  add(new THREE.Mesh(roundedBoxGeometry(1.72, 0.08, 0.08, 0.02), frameMat), 0, -0.72, 1.02);
   const archLed = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.008, 0.008), ledMat);
-  archLed.position.y = -0.054;
+  archLed.position.set(0, -0.054, -0.03);
   arch.add(archLed);
 
   // HUD olografici (uno per pilota, ai lati del montante centrale)
@@ -1114,7 +1111,7 @@ function createCockpit() {
     const hudMat = new THREE.MeshBasicMaterial({
       map: T.hud,
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.6,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -1127,8 +1124,8 @@ function createCockpit() {
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.07, 20), gripMat), side * 0.46, -0.76, 0.66);
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.42, 12), frameMat), side * 0.48, -0.55, 0.72, -0.35, 0, side * 0.12);
     const grip = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.08, 6, 16), gripMat), side * 0.51, -0.36, 0.79, -0.35, 0, side * 0.12);
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), accentMat), 0, 0.075, 0, 0, 0, 0, grip); // pulsante superiore
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.03, 0.02), accentMat), 0, 0.01, 0.045, 0, 0, 0, grip); // grilletto
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), accentMat), 0, 0.075, 0, 0, 0, 0, grip);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.03, 0.02), accentMat), 0, 0.01, 0.045, 0, 0, 0, grip);
   }
 
   // Piedistallo centrale con manette
@@ -1138,12 +1135,12 @@ function createCockpit() {
     add(new THREE.Mesh(roundedBoxGeometry(0.05, 0.025, 0.03, 0.008), accentMat), s * 0.05, 0.228, 0.028, 0, 0, 0, ped);
   }
 
-  // Luci
-  const cockpitLight = new THREE.PointLight(0x9be7ff, 1.1, 3);
-  cockpitLight.position.set(0, 0.45, 0.45);
+  // Luci: sopra/dietro il pilota, morbide, lontane dai montanti
+  const cockpitLight = new THREE.PointLight(0x9be7ff, 0.45, 2.6, 2);
+  cockpitLight.position.set(0, 0.6, 0.05);
   cockpit.add(cockpitLight);
-  const dashLight = new THREE.PointLight(0xffb86b, 0.35, 1.6);
-  dashLight.position.set(0, -0.25, 0.85);
+  const dashLight = new THREE.PointLight(0xffb86b, 0.12, 1.0, 2);
+  dashLight.position.set(0, -0.35, 0.6);
   cockpit.add(dashLight);
 
   return cockpit;
