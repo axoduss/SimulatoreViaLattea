@@ -1134,6 +1134,113 @@ function createCockpit() {
     add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 8), trimMat), s * 0.05, 0.16, 0, 0.4, 0, 0, ped);
     add(new THREE.Mesh(roundedBoxGeometry(0.05, 0.025, 0.03, 0.008), accentMat), s * 0.05, 0.228, 0.028, 0, 0, 0, ped);
   }
+  
+  
+  
+    /* ---------------- Guscio della cabina ---------------- */
+  // Limiti interni: se la camera finisce oltre la parete posteriore, aumenta |rear|
+  const CAB = { x: 0.96, floor: -0.78, ceil: 0.96, front: 1.06, rear: -1.3 };
+  const SHOW_SEATS = true;
+
+  const wallMat = matte(0x2b3545, 0.15, 0.85);
+  const wallMatDS = wallMat.clone();
+  wallMatDS.side = THREE.DoubleSide;
+  const floorMat = matte(0x161c25, 0.2, 0.9);
+  const ceilMat = matte(0x232c39, 0.15, 0.85);
+  const softLight = new THREE.MeshBasicMaterial({ color: 0x4f7189, toneMapped: false });
+
+  const depth = CAB.front - CAB.rear;
+  const midZ = (CAB.front + CAB.rear) / 2;
+  const height = CAB.ceil - CAB.floor;
+  const midY = (CAB.ceil + CAB.floor) / 2;
+
+  // Le superfici sono a faccia singola rivolta all'interno:
+  // se la camera è fuori dal guscio, la parete vicina sparisce da sola (vista "cutaway").
+
+  // Pavimento con grigliato e guide luminose
+  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, depth), floorMat), 0, CAB.floor, midZ, -Math.PI / 2);
+  const slats = Math.floor(depth / 0.12);
+  cockpit.add(makeInstanced(new THREE.BoxGeometry(1.5, 0.006, 0.025), trimMat, slats, (i, d) => {
+    d.position.set(0, CAB.floor + 0.003, CAB.rear + 0.06 + i * 0.12);
+  }));
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.004, depth - 0.1), ledMat), s * 0.78, CAB.floor + 0.004, midZ);
+  }
+
+  // Soffitto con pannelli luminosi e nervature
+  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, depth), ceilMat), 0, CAB.ceil, midZ, Math.PI / 2);
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.PlaneGeometry(0.22, depth * 0.7), softLight), s * 0.38, CAB.ceil - 0.003, midZ - 0.1, Math.PI / 2);
+  }
+  const ceilRibs = Math.floor(depth / 0.35);
+  cockpit.add(makeInstanced(new THREE.BoxGeometry(CAB.x * 2, 0.04, 0.05), frameMat, ceilRibs, (i, d) => {
+    d.position.set(0, CAB.ceil - 0.02, CAB.rear + 0.2 + i * 0.35);
+  }));
+
+  // Pareti laterali: nervature, fascia consolle, corrimano
+  for (const side of [-1, 1]) {
+    const wx = side * CAB.x;
+    add(new THREE.Mesh(new THREE.PlaneGeometry(depth, height), wallMat), wx, midY, midZ, 0, -side * Math.PI / 2);
+    cockpit.add(makeInstanced(new THREE.BoxGeometry(0.035, height, 0.05), frameMat, ceilRibs, (i, d) => {
+      d.position.set(wx - side * 0.017, midY, CAB.rear + 0.2 + i * 0.35);
+    }));
+    add(new THREE.Mesh(roundedBoxGeometry(0.12, 0.3, depth - 0.5, 0.02), wallMat), wx - side * 0.06, -0.55, midZ - 0.15);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, depth - 0.6), ledMat), wx - side * 0.121, -0.42, midZ - 0.15);
+    const rail = add(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, depth - 0.7, 10), trimMat), wx - side * 0.08, 0.35, midZ - 0.2);
+    rail.rotation.x = Math.PI / 2;
+  }
+
+  // Paratia posteriore con portello (decalcomanie piatte, non coprono la camera)
+  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, height), wallMat), 0, midY, CAB.rear);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.15), trimMat), 0, CAB.floor + 0.6, CAB.rear + 0.002);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(0.54, 1.07), frameMat), 0, CAB.floor + 0.6, CAB.rear + 0.004);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.012), ledMat), 0, CAB.floor + 1.0, CAB.rear + 0.006);
+
+  // Raccordi tra montanti e pareti, fascia sopra l'arco, paratia sotto il cruscotto
+  const filler = new THREE.Shape();
+  filler.moveTo(-CAB.x, -0.5);
+  filler.lineTo(-0.93, -0.5);
+  filler.lineTo(-0.69, 0.86);
+  filler.lineTo(-CAB.x, 0.86);
+  filler.closePath();
+  const fillerGeo = new THREE.ShapeGeometry(filler);
+  for (const s of [1, -1]) {
+    const f = add(new THREE.Mesh(fillerGeo, wallMatDS), 0, 0, CAB.front);
+    f.scale.x = s; // specchiato per il lato destro
+  }
+  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, CAB.ceil - 0.8), wallMatDS), 0, (CAB.ceil + 0.8) / 2, CAB.front);
+  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, 0.62), wallMatDS), 0, CAB.floor + 0.31, CAB.front);
+
+  // Parabrezza: appena percepibile, dà profondità al vetro
+  const windshield = add(
+    new THREE.Mesh(
+      new THREE.PlaneGeometry(1.75, 1.38),
+      new THREE.MeshStandardMaterial({
+        color: 0x9fd8ff, metalness: 0, roughness: 0.05, transparent: true,
+        opacity: 0.05, depthWrite: false, side: THREE.DoubleSide,
+      }),
+    ),
+    0, 0.18, CAB.front + 0.02,
+  );
+  windshield.raycast = () => {};
+
+  // Sedili dei piloti
+  if (SHOW_SEATS) {
+    const seatMat = matte(0x343d4b, 0.05, 0.9);
+    for (const side of [-1, 1]) {
+      const seat = new THREE.Group();
+      seat.position.set(side * 0.5, 0, 0.25);
+      cockpit.add(seat);
+      add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.18, 16), frameMat), 0, CAB.floor + 0.09, 0, 0, 0, 0, seat);
+      add(new THREE.Mesh(roundedBoxGeometry(0.42, 0.09, 0.42, 0.03), seatMat), 0, CAB.floor + 0.22, 0, 0, 0, 0, seat);
+      add(new THREE.Mesh(roundedBoxGeometry(0.42, 0.56, 0.09, 0.03), seatMat), 0, CAB.floor + 0.53, -0.2, -0.12, 0, 0, seat);
+      add(new THREE.Mesh(roundedBoxGeometry(0.22, 0.13, 0.08, 0.03), seatMat), 0, CAB.floor + 0.88, -0.25, -0.12, 0, 0, seat);
+      for (const s of [-1, 1]) {
+        add(new THREE.Mesh(roundedBoxGeometry(0.06, 0.05, 0.3, 0.015), trimMat), s * 0.24, CAB.floor + 0.33, 0.02, 0, 0, 0, seat);
+      }
+    }
+  }
+  
 
   // Luci: sopra/dietro il pilota, morbide, lontane dai montanti
   const cockpitLight = new THREE.PointLight(0x9be7ff, 0.45, 2.6, 2);

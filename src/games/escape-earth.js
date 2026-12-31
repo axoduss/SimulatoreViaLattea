@@ -114,7 +114,7 @@ export const escapeEarthGame = {
       events:generateEvents(context), eventIndex:0, currentEvent:null, skill:null,
       log:[`Destinazione assegnata: ${destination.name}.`],
       message:`Destinazione casuale: ${destination.name}. Scegli la rotta o chiedi una nuova destinazione.`,
-      ship:null, trajectory:null, curve:null, prevShipPosition:null, lastCameraInteraction:0, cameraInteracting:false,
+      ship:null, trajectory:null, curve:null, prevShipPosition:null, lastCameraInteraction:0, cameraInteracting:false, cockpitYaw:0, cockpitPitch:-0.04, cockpitDragging:false,
     };
   },
   start(context,state){
@@ -122,6 +122,29 @@ export const escapeEarthGame = {
       context.__shipCameraListeners=true;
       context.controls.addEventListener('start',()=>{ if(context.__activeShipState){ context.__activeShipState.cameraInteracting=true; context.__activeShipState.lastCameraInteraction=performance.now(); }});
       context.controls.addEventListener('end',()=>{ if(context.__activeShipState){ context.__activeShipState.cameraInteracting=false; context.__activeShipState.lastCameraInteraction=performance.now(); }});
+    }
+    if(!context.__cockpitLookListeners){
+      context.__cockpitLookListeners=true;
+      const el=context.controls.domElement;
+      let lastX=0,lastY=0;
+      el.addEventListener('pointerdown',e=>{
+        const st=context.__activeShipState;
+        if(st?.cameraMode==='cockpit'){ st.cockpitDragging=true; lastX=e.clientX; lastY=e.clientY; }
+      });
+      el.addEventListener('pointermove',e=>{
+        const st=context.__activeShipState;
+        if(st?.cameraMode==='cockpit' && st.cockpitDragging){
+          st.cockpitYaw=THREE.MathUtils.clamp(st.cockpitYaw-(e.clientX-lastX)*0.0035,-1.15,1.15);
+          st.cockpitPitch=THREE.MathUtils.clamp(st.cockpitPitch-(e.clientY-lastY)*0.003,-0.62,0.55);
+          lastX=e.clientX; lastY=e.clientY;
+        }
+      });
+      const stop=()=>{ if(context.__activeShipState) context.__activeShipState.cockpitDragging=false; };
+      el.addEventListener('pointerup',stop); el.addEventListener('pointercancel',stop);
+      el.addEventListener('dblclick',()=>{
+        const st=context.__activeShipState;
+        if(st?.cameraMode==='cockpit'){ st.cockpitYaw=0; st.cockpitPitch=-0.04; }
+      });
     }
     context.__activeShipState=state;
     context.ui.show(state); context.ui.render(state);
@@ -142,6 +165,7 @@ export const escapeEarthGame = {
     if(action.type==='camera'){
       state.cameraMode=action.mode;
       state.cameraInitialized=false;
+      if(action.mode==='cockpit'){ state.cockpitYaw=0; state.cockpitPitch=-0.04; }
       context.controls.enabled=action.mode!=='cockpit';
       context.controls.minDistance=action.mode==='chase'?0.08:0.005;
       context.controls.maxDistance=action.mode==='chase'?1.2:2000;
@@ -347,10 +371,18 @@ function updateCamera(context,state,deltaSeconds=1/60){
   const scale=state.ship.scale.x;
   if(state.cameraMode==='cockpit'){
     context.controls.enabled=false;
-    const vibration=Math.sin(performance.now()*0.035)*0.00025;
-    const eye=shipPosition.clone().addScaledVector(up,0.006+vibration);
+    const vibration=Math.sin(performance.now()*0.012)*0.00003;
+    // Occhio arretrato rispetto all'origine: con cruscotto/montanti a z locale ~1
+    // e scala nave 0.032, -0.018 equivale a circa -0.56 unità locali. Così entrano
+    // in quadro arco superiore, console laterali, cloche e piedistallo.
+    const eye=shipPosition.clone().addScaledVector(forward,-0.018).addScaledVector(up,0.012+vibration);
     context.camera.position.copy(eye);
-    context.camera.lookAt(eye.clone().add(forward).addScaledVector(up,-0.03));
+    context.camera.fov=68;
+    context.camera.updateProjectionMatrix();
+    const lookDir=forward.clone()
+      .applyAxisAngle(up,state.cockpitYaw||0)
+      .applyAxisAngle(side,state.cockpitPitch||0);
+    context.camera.lookAt(eye.clone().add(lookDir));
     return;
   }
   // Vista esterna orbitale: la nave resta il target, l'utente può girarle intorno
