@@ -1113,7 +1113,13 @@ function createCockpit() {
 
   // Materiali opachi: niente riflessi bruciati da luci vicine o environment map
   const matte = (color, metalness, roughness, extra = {}) =>
-    new THREE.MeshStandardMaterial({ color, metalness, roughness, envMapIntensity: 0.25, ...extra });
+    new THREE.MeshStandardMaterial({
+		color: new THREE.Color(color).multiplyScalar(0.55),
+		metalness: Math.min(metalness, 0.15),
+		roughness: Math.max(roughness, 0.8),
+		envMapIntensity: 0.05,
+		...extra,
+    });
   const frameMat = matte(0x1a2230, 0.25, 0.78);
   const panelMat = matte(0x222b38, 0.2, 0.8);
   const trimMat = matte(0x3b4554, 0.35, 0.6);
@@ -1409,10 +1415,10 @@ function createCockpit() {
   
 
   // Luci: sopra/dietro il pilota, morbide, lontane dai montanti
-  const cockpitLight = new THREE.PointLight(0x9be7ff, 0.45, 2.6, 2);
+  const cockpitLight = new THREE.PointLight(0x9be7ff, 0.12, 2.2, 2);
   cockpitLight.position.set(0, 0.6, 0.05);
   cockpit.add(cockpitLight);
-  const dashLight = new THREE.PointLight(0xffb86b, 0.12, 1.0, 2);
+  const dashLight = new THREE.PointLight(0xffb86b, 0.04, 0.8, 2);
   dashLight.position.set(0, -0.35, 0.6);
   cockpit.add(dashLight);
 
