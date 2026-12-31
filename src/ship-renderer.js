@@ -178,6 +178,107 @@ function flameGeometry(radius, length, yStart, power) {
   return g;
 }
 
+// Estrusione centrata sull'asse Z, con bevel
+function extrudeShape(shape, depth, bevel = 0.01, curveSegments = 24) {
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 4,
+    curveSegments,
+  });
+  g.translate(0, 0, -depth / 2);
+  return g;
+}
+
+// Tubo lungo una spline
+function tubeGeo(points, radius, radial = 10, segs = 64) {
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), segs, radius, radial, false);
+}
+
+// Rivestimento della cabina: sezione superellittica (angoli arrotondati) con nervature in rilievo.
+// Le facce guardano verso l'interno: dall'esterno la parete vicina sparisce (vista cutaway).
+function cabinLinerGeometry({ hw, hh, cy, z0, z1, rib = 0.35, ribDepth = 0.03, n = 5, segsC = 128, segsZ = 140 }) {
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  for (let j = 0; j <= segsZ; j++) {
+    const z = z0 + ((z1 - z0) * j) / segsZ;
+    const f = ((z - z0) / rib) % 1;
+    const dist = Math.abs(f - 0.5) * rib;
+    const inset = ribDepth * (1 - THREE.MathUtils.smoothstep(dist, 0.02, 0.06));
+    for (let i = 0; i <= segsC; i++) {
+      const t = (i / segsC) * TAU;
+      const c = Math.cos(t);
+      const s = Math.sin(t);
+      pos.push(
+        Math.sign(c) * Math.pow(Math.abs(c), 2 / n) * (hw - inset),
+        cy + Math.sign(s) * Math.pow(Math.abs(s), 2 / n) * (hh - inset),
+        z,
+      );
+      uv.push((i / segsC) * 4, (z - z0) / rib);
+    }
+  }
+  const row = segsC + 1;
+  for (let j = 0; j < segsZ; j++) {
+    for (let i = 0; i < segsC; i++) {
+      const a = j * row + i;
+      const b = a + 1;
+      const c = a + row;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d); // winding verso l'interno
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Sedile profilato: profilo laterale (x = avanti, y = su) estruso in larghezza, poi ruotato (avanti = +Z)
+function seatGeometry(width = 0.44) {
+  const s = new THREE.Shape();
+  s.moveTo(-0.30, 0.08);
+  s.lineTo(0.20, 0.08);
+  s.quadraticCurveTo(0.29, 0.08, 0.29, 0.17);
+  s.quadraticCurveTo(0.29, 0.24, 0.20, 0.25);
+  s.lineTo(-0.08, 0.28);
+  s.bezierCurveTo(-0.14, 0.4, -0.18, 0.6, -0.2, 0.8);
+  s.quadraticCurveTo(-0.17, 0.9, -0.22, 0.98);
+  s.quadraticCurveTo(-0.3, 1.02, -0.36, 0.96);
+  s.bezierCurveTo(-0.4, 0.7, -0.38, 0.4, -0.34, 0.2);
+  s.lineTo(-0.30, 0.08);
+  const g = extrudeShape(s, width - 0.05, 0.025, 32);
+  g.rotateY(-Math.PI / 2);
+  return g;
+}
+
+// Texture a "lamiera striata" (bump) per il pavimento
+let PLATE = null;
+function plateTexture() {
+  if (PLATE || !HAS_DOM) return PLATE;
+  PLATE = canvasTexture(128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#6a6a6a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#e0e0e0';
+    for (let y = 0; y < h; y += 16) {
+      for (let x = 0; x < w; x += 16) {
+        for (const [ox, oy, a] of [[4, 4, 0.785], [12, 12, -0.785]]) {
+          ctx.save();
+          ctx.translate(x + ox, y + oy);
+          ctx.rotate(a);
+          ctx.fillRect(-5, -1.4, 10, 2.8);
+          ctx.restore();
+        }
+      }
+    }
+  }, { srgb: false, repeat: [6, 10] });
+  return PLATE;
+}
+
 /* ----------------------------------------------------------------------------
  *  Texture procedurali (create una sola volta e condivise)
  * -------------------------------------------------------------------------- */
@@ -1137,81 +1238,122 @@ function createCockpit() {
   
   
   
-    /* ---------------- Guscio della cabina ---------------- */
-  // Limiti interni: se la camera finisce oltre la parete posteriore, aumenta |rear|
+   /* ---------------- Guscio della cabina (geometria custom) ---------------- */
   const CAB = { x: 0.96, floor: -0.78, ceil: 0.96, front: 1.06, rear: -1.3 };
   const SHOW_SEATS = true;
-
-  const wallMat = matte(0x2b3545, 0.15, 0.85);
-  const wallMatDS = wallMat.clone();
-  wallMatDS.side = THREE.DoubleSide;
-  const floorMat = matte(0x161c25, 0.2, 0.9);
-  const ceilMat = matte(0x232c39, 0.15, 0.85);
-  const softLight = new THREE.MeshBasicMaterial({ color: 0x4f7189, toneMapped: false });
 
   const depth = CAB.front - CAB.rear;
   const midZ = (CAB.front + CAB.rear) / 2;
   const height = CAB.ceil - CAB.floor;
   const midY = (CAB.ceil + CAB.floor) / 2;
 
-  // Le superfici sono a faccia singola rivolta all'interno:
-  // se la camera è fuori dal guscio, la parete vicina sparisce da sola (vista "cutaway").
+  const plate = plateTexture();
+  const wallMat = matte(0x2b3545, 0.35, 0.62, { bumpMap: T.hullBump ?? null, bumpScale: 0.6 });
+  const wallMatDS = wallMat.clone();
+  wallMatDS.side = THREE.DoubleSide;
+  const floorMat = matte(0x1a212b, 0.5, 0.55, { bumpMap: plate, bumpScale: 1.5 });
+  const softLight = new THREE.MeshBasicMaterial({ color: 0x4f7189, toneMapped: false });
 
-  // Pavimento con grigliato e guide luminose
+  // Rivestimento continuo: pavimento, pareti e soffitto in un'unica superficie curva con nervature
+  cockpit.add(new THREE.Mesh(
+    cabinLinerGeometry({ hw: CAB.x + 0.03, hh: height / 2 + 0.03, cy: midY, z0: CAB.rear, z1: CAB.front }),
+    wallMat,
+  ));
+
+  // Pavimento in lamiera striata + guide LED
   add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, depth), floorMat), 0, CAB.floor, midZ, -Math.PI / 2);
-  const slats = Math.floor(depth / 0.12);
-  cockpit.add(makeInstanced(new THREE.BoxGeometry(1.5, 0.006, 0.025), trimMat, slats, (i, d) => {
-    d.position.set(0, CAB.floor + 0.003, CAB.rear + 0.06 + i * 0.12);
-  }));
   for (const s of [-1, 1]) {
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.004, depth - 0.1), ledMat), s * 0.78, CAB.floor + 0.004, midZ);
+    add(new THREE.Mesh(roundedBoxGeometry(0.03, 0.012, depth - 0.1, 0.004), trimMat), s * 0.78, CAB.floor + 0.006, midZ);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.004, depth - 0.14), ledMat), s * 0.78, CAB.floor + 0.013, midZ);
   }
 
-  // Soffitto con pannelli luminosi e nervature
-  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, depth), ceilMat), 0, CAB.ceil, midZ, Math.PI / 2);
+  // Pannelli luminosi del soffitto, a filo con il rivestimento
   for (const s of [-1, 1]) {
-    add(new THREE.Mesh(new THREE.PlaneGeometry(0.22, depth * 0.7), softLight), s * 0.38, CAB.ceil - 0.003, midZ - 0.1, Math.PI / 2);
+    add(new THREE.Mesh(roundedBoxGeometry(0.2, 0.012, depth * 0.7, 0.005), softLight), s * 0.38, CAB.ceil + 0.026, midZ - 0.1);
   }
-  const ceilRibs = Math.floor(depth / 0.35);
-  cockpit.add(makeInstanced(new THREE.BoxGeometry(CAB.x * 2, 0.04, 0.05), frameMat, ceilRibs, (i, d) => {
-    d.position.set(0, CAB.ceil - 0.02, CAB.rear + 0.2 + i * 0.35);
-  }));
 
-  // Pareti laterali: nervature, fascia consolle, corrimano
-  for (const side of [-1, 1]) {
-    const wx = side * CAB.x;
-    add(new THREE.Mesh(new THREE.PlaneGeometry(depth, height), wallMat), wx, midY, midZ, 0, -side * Math.PI / 2);
-    cockpit.add(makeInstanced(new THREE.BoxGeometry(0.035, height, 0.05), frameMat, ceilRibs, (i, d) => {
-      d.position.set(wx - side * 0.017, midY, CAB.rear + 0.2 + i * 0.35);
+  // Tubazioni lungo gli spigoli alti, con fascette di fissaggio
+  const clampGeo = new THREE.TorusGeometry(0.026, 0.008, 8, 20);
+  for (const s of [-1, 1]) {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) {
+      const z = CAB.rear + 0.1 + (i / 8) * (depth - 0.2);
+      pts.push(new THREE.Vector3(s * 0.8, 0.8 + Math.sin(i * 1.3) * 0.012, z));
+    }
+    cockpit.add(new THREE.Mesh(tubeGeo(pts, 0.018, 12, 80), trimMat));
+    cockpit.add(new THREE.Mesh(tubeGeo(pts.map(p => p.clone().add(new THREE.Vector3(s * -0.07, -0.035, 0))), 0.01, 8, 80), accentMat));
+    cockpit.add(makeInstanced(clampGeo, frameMat, 6, (i, d) => {
+      d.position.set(s * 0.8, 0.8, CAB.rear + 0.25 + i * ((depth - 0.5) / 5));
     }));
-    add(new THREE.Mesh(roundedBoxGeometry(0.12, 0.3, depth - 0.5, 0.02), wallMat), wx - side * 0.06, -0.55, midZ - 0.15);
-    add(new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, depth - 0.6), ledMat), wx - side * 0.121, -0.42, midZ - 0.15);
-    const rail = add(new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, depth - 0.7, 10), trimMat), wx - side * 0.08, 0.35, midZ - 0.2);
-    rail.rotation.x = Math.PI / 2;
   }
 
-  // Paratia posteriore con portello (decalcomanie piatte, non coprono la camera)
+  // Pareti laterali: consolle bassa con profilo estruso, striscia LED, corrimano
+  const consoleShape = new THREE.Shape();
+  consoleShape.moveTo(0, -0.15);
+  consoleShape.lineTo(0.12, -0.15);
+  consoleShape.quadraticCurveTo(0.15, -0.15, 0.15, -0.12);
+  consoleShape.lineTo(0.15, 0.05);
+  consoleShape.bezierCurveTo(0.15, 0.12, 0.1, 0.15, 0.02, 0.15);
+  consoleShape.lineTo(0, 0.15);
+  consoleShape.closePath();
+  const consoleGeo = extrudeShape(consoleShape, depth - 0.6, 0.012);
+  consoleGeo.rotateY(Math.PI / 2); // l'estrusione ora corre lungo Z
+  for (const side of [-1, 1]) {
+    const wx = side * (CAB.x + 0.02);
+    const con = add(new THREE.Mesh(consoleGeo, panelMat), wx, -0.55, midZ - 0.15);
+    con.scale.x = -side; // il lato sporgente guarda sempre verso l'interno
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, depth - 0.7), ledMat), wx - side * 0.14, -0.43, midZ - 0.15);
+    const rail = add(
+      new THREE.Mesh(tubeGeo([
+        new THREE.Vector3(wx - side * 0.1, 0.3, CAB.rear + 0.3),
+        new THREE.Vector3(wx - side * 0.12, 0.3, midZ),
+        new THREE.Vector3(wx - side * 0.1, 0.3, CAB.front - 0.2),
+      ], 0.014, 10, 40), trimMat),
+      0, 0, 0,
+    );
+    rail.raycast = () => {};
+  }
+
+  // Paratia posteriore con portello ad arco (estruso con bevel) e barre di rinforzo
+  const archShape = (w, h) => {
+    const s = new THREE.Shape();
+    const r = w / 2;
+    s.moveTo(-r, 0);
+    s.lineTo(r, 0);
+    s.lineTo(r, h - r);
+    s.absarc(0, h - r, r, 0, Math.PI, false);
+    s.lineTo(-r, 0);
+    return s;
+  };
   add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, height), wallMat), 0, midY, CAB.rear);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.62, 1.15), trimMat), 0, CAB.floor + 0.6, CAB.rear + 0.002);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.54, 1.07), frameMat), 0, CAB.floor + 0.6, CAB.rear + 0.004);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.012), ledMat), 0, CAB.floor + 1.0, CAB.rear + 0.006);
+  add(new THREE.Mesh(extrudeShape(archShape(0.7, 1.3), 0.03, 0.012), trimMat), 0, CAB.floor, CAB.rear + 0.03);
+  add(new THREE.Mesh(extrudeShape(archShape(0.56, 1.18), 0.03, 0.01), frameMat), 0, CAB.floor + 0.04, CAB.rear + 0.06);
+  add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.012, 0.006), ledMat), 0, CAB.floor + 1.0, CAB.rear + 0.1);
+  cockpit.add(makeInstanced(new THREE.BoxGeometry(0.9, 0.04, 0.04), frameMat, 3, (i, d) => {
+    d.position.set(0, CAB.floor + 0.35 + i * 0.5, CAB.rear + 0.03);
+  }));
 
-  // Raccordi tra montanti e pareti, fascia sopra l'arco, paratia sotto il cruscotto
-  const filler = new THREE.Shape();
-  filler.moveTo(-CAB.x, -0.5);
-  filler.lineTo(-0.93, -0.5);
-  filler.lineTo(-0.69, 0.86);
-  filler.lineTo(-CAB.x, 0.86);
-  filler.closePath();
-  const fillerGeo = new THREE.ShapeGeometry(filler);
-  for (const s of [1, -1]) {
-    const f = add(new THREE.Mesh(fillerGeo, wallMatDS), 0, 0, CAB.front);
-    f.scale.x = s; // specchiato per il lato destro
-  }
-  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, CAB.ceil - 0.8), wallMatDS), 0, (CAB.ceil + 0.8) / 2, CAB.front);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(CAB.x * 2, 0.62), wallMatDS), 0, CAB.floor + 0.31, CAB.front);
+  // Cornice del finestrino: un'unica estrusione con foro sagomato (sostituisce raccordi e fasce)
+  const frameOuter = new THREE.Shape();
+  frameOuter.moveTo(-1.0, -0.82);
+  frameOuter.lineTo(1.0, -0.82);
+  frameOuter.lineTo(1.0, 1.0);
+  frameOuter.lineTo(-1.0, 1.0);
+  frameOuter.closePath();
+  const hole = new THREE.Path();
+  hole.moveTo(-0.8, -0.16);
+  hole.lineTo(0.8, -0.16);
+  hole.quadraticCurveTo(0.84, -0.16, 0.83, -0.12);
+  hole.lineTo(0.68, 0.74);
+  hole.quadraticCurveTo(0.67, 0.78, 0.63, 0.78);
+  hole.lineTo(-0.63, 0.78);
+  hole.quadraticCurveTo(-0.67, 0.78, -0.68, 0.74);
+  hole.lineTo(-0.83, -0.12);
+  hole.quadraticCurveTo(-0.84, -0.16, -0.8, -0.16);
+  frameOuter.holes.push(hole);
+  add(new THREE.Mesh(extrudeShape(frameOuter, 0.05, 0.015), wallMatDS), 0, 0, CAB.front + 0.03);
 
-  // Parabrezza: appena percepibile, dà profondità al vetro
+  // Parabrezza: appena percepibile
   const windshield = add(
     new THREE.Mesh(
       new THREE.PlaneGeometry(1.75, 1.38),
@@ -1224,19 +1366,43 @@ function createCockpit() {
   );
   windshield.raycast = () => {};
 
-  // Sedili dei piloti
+  // Fasci di cavi dal cruscotto al pavimento
+  for (const s of [-0.55, 0, 0.55]) {
+    for (let k = 0; k < 3; k++) {
+      const x = s + (k - 1) * 0.02;
+      cockpit.add(new THREE.Mesh(tubeGeo([
+        new THREE.Vector3(x, -0.62, 0.98),
+        new THREE.Vector3(x + 0.01, -0.7, 0.9),
+        new THREE.Vector3(x, CAB.floor + 0.2, 0.88),
+        new THREE.Vector3(x, CAB.floor + 0.01, 0.8),
+      ], 0.007, 6, 24), k === 1 ? accentMat : frameMat));
+    }
+  }
+
+  // Sedili profilati
   if (SHOW_SEATS) {
-    const seatMat = matte(0x343d4b, 0.05, 0.9);
+    const seatMat = matte(0x39424f, 0.05, 0.92);
+    const seatGeo = seatGeometry(0.46);
+    const baseGeo = new THREE.LatheGeometry(
+      [[0.0, 0], [0.11, 0], [0.12, 0.02], [0.05, 0.06], [0.045, 0.1], [0.07, 0.12], [0.0, 0.12]]
+        .map(([r, y]) => new THREE.Vector2(r, y)),
+      32,
+    );
+    const armGeo = roundedBoxGeometry(0.06, 0.05, 0.3, 0.02);
     for (const side of [-1, 1]) {
       const seat = new THREE.Group();
-      seat.position.set(side * 0.5, 0, 0.25);
+      seat.position.set(side * 0.5, CAB.floor, 0.25);
       cockpit.add(seat);
-      add(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.18, 16), frameMat), 0, CAB.floor + 0.09, 0, 0, 0, 0, seat);
-      add(new THREE.Mesh(roundedBoxGeometry(0.42, 0.09, 0.42, 0.03), seatMat), 0, CAB.floor + 0.22, 0, 0, 0, 0, seat);
-      add(new THREE.Mesh(roundedBoxGeometry(0.42, 0.56, 0.09, 0.03), seatMat), 0, CAB.floor + 0.53, -0.2, -0.12, 0, 0, seat);
-      add(new THREE.Mesh(roundedBoxGeometry(0.22, 0.13, 0.08, 0.03), seatMat), 0, CAB.floor + 0.88, -0.25, -0.12, 0, 0, seat);
+      add(new THREE.Mesh(baseGeo, frameMat), 0, 0, 0, 0, 0, 0, seat);
+      add(new THREE.Mesh(seatGeo, seatMat), 0, 0.1, 0, 0, 0, 0, seat);
       for (const s of [-1, 1]) {
-        add(new THREE.Mesh(roundedBoxGeometry(0.06, 0.05, 0.3, 0.015), trimMat), s * 0.24, CAB.floor + 0.33, 0.02, 0, 0, 0, seat);
+        add(new THREE.Mesh(armGeo, trimMat), s * 0.27, 0.42, 0.02, 0, 0, 0, seat);
+        // cinghie del cinque punti
+        add(new THREE.Mesh(tubeGeo([
+          new THREE.Vector3(s * 0.12, 1.0, -0.32),
+          new THREE.Vector3(s * 0.1, 0.65, -0.22),
+          new THREE.Vector3(s * 0.04, 0.4, -0.04),
+        ], 0.012, 6, 16), accentMat), 0, 0, 0, 0, 0, 0, seat);
       }
     }
   }
