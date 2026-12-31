@@ -114,6 +114,98 @@
 		<div class="legend-item"><span class="legend-dot" style="background:#ddbbbb"></span> Haumea</div>
 		<div class="legend-item"><span class="legend-dot" style="background:#cc9966"></span> Makemake</div>
     </div>
+
+	<div id="settings-toggle" title="Impostazioni">⚙️</div>
+	<div id="settings-panel" aria-hidden="true">
+	  <div class="settings-card">
+	    <div class="settings-header"><strong>Impostazioni</strong><button id="settings-close">×</button></div>
+
+	    <h3>Grafica</h3>
+	    <label>Qualità rendering
+	      <select id="set-quality"><option value="low">Bassa</option><option value="medium">Media</option><option value="high">Alta</option></select>
+	    </label>
+	    <label class="check"><input type="checkbox" id="set-bloom"> Bloom</label>
+	    <label>Intensità bloom <input type="range" id="set-bloom-strength" min="0" max="2.5" step="0.1"></label>
+	    <label class="check"><input type="checkbox" id="set-asteroids"> Fasce asteroidali</label>
+	    <label class="check"><input type="checkbox" id="set-orbits"> Linee orbitali</label>
+	    <label class="check"><input type="checkbox" id="set-starfield"> Campo stellare</label>
+
+	    <h3>Funzionamento</h3>
+	    <label>Velocità iniziale
+	      <select id="set-default-speed"><option>0.1</option><option>0.5</option><option>1</option><option>2</option><option>5</option><option>10</option><option>20</option><option>50</option></select>
+	    </label>
+	    <label class="check"><input type="checkbox" id="set-tts"> Narrazione vocale attiva all’avvio</label>
+	    <label class="check"><input type="checkbox" id="set-ai-narration"> Guida AI automatica</label>
+	    <label>Densità eventi missione
+	      <select id="set-event-density"><option value="low">Bassa</option><option value="normal">Normale</option><option value="high">Alta</option></select>
+	    </label>
+	    <label>Difficoltà prove manuali
+	      <select id="set-skill-difficulty"><option value="easy">Facile</option><option value="normal">Normale</option><option value="hard">Difficile</option></select>
+	    </label>
+
+	    <h3>Modello LLM</h3>
+	    <label>Provider
+	      <select id="set-llm-provider"><option value="ollama">Ollama locale</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select>
+	    </label>
+	    <div data-provider-fields="ollama">
+	      <label>URL Ollama <input id="set-ollama-url" type="url" placeholder="http://localhost:11434"></label>
+	    </div>
+	    <div data-provider-fields="openai" style="display:none">
+	      <label>Base URL OpenAI <input id="set-openai-url" type="url"></label>
+	      <label>API key OpenAI <input id="set-openai-key" type="password" autocomplete="off" placeholder="sk-…"></label>
+	    </div>
+	    <div data-provider-fields="anthropic" style="display:none">
+	      <label>Base URL Anthropic <input id="set-anthropic-url" type="url"></label>
+	      <label>API key Anthropic <input id="set-anthropic-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+	    </div>
+	    <label>Modello
+	      <span class="model-row"><select id="set-llm-model"></select><button id="settings-refresh-models" type="button">Aggiorna modelli</button></span>
+	    </label>
+	    <label class="check"><input type="checkbox" id="set-remember-keys"> Ricorda API key su questo browser</label>
+	    <p class="settings-note">Senza questa opzione le chiavi restano solo nella sessione del browser. Non vengono incluse nelle impostazioni esportate dal codice e non devono essere committate nel repository.</p>
+	    <div id="settings-status"></div>
+	    <div class="settings-actions">
+	      <button id="settings-test-ai">Verifica provider</button>
+	      <button id="settings-reset">Ripristina predefinite</button>
+	      <button id="settings-save">Salva e applica</button>
+	    </div>
+	  </div>
+	</div>
+
+	<div id="mission-toggle" title="Prototipo missione Terra–Marte">🛰️</div>
+	<div id="mission-panel">
+	  <div class="mission-header"><strong>Fuga dalla Terra</strong><span id="mission-phase">pronta</span></div>
+	  <div id="mission-destination">Destinazione: —</div>
+	  <div id="mission-message"></div>
+	  <div class="mission-stats">
+	    <span>Progresso <b id="mission-progress">0%</b></span>
+	    <span>Propellente <b id="mission-fuel">100</b></span>
+	    <span>Energia <b id="mission-energy">100</b></span>
+	    <span>Integrità <b id="mission-integrity">100</b></span>
+	    <span>Precisione <b id="mission-accuracy">74</b></span>
+	    <span>Scienza <b id="mission-science">0</b></span>
+	  </div>
+	  <div class="mission-routes" id="mission-routes">
+	    <button data-route="efficient">Efficiente</button>
+	    <button data-route="balanced">Bilanciata</button>
+	    <button data-route="fast">Rapida</button>
+	    <button id="mission-reroll">🎲 Nuova destinazione</button>
+	  </div>
+	  <div class="mission-actions">
+	    <button id="mission-launch">Lancio</button>
+	    <button data-camera="chase">Esterna</button>
+	    <button data-camera="cockpit">Cabina</button>
+	    <button data-camera="map">Mappa</button>
+	    <button id="mission-restart">Ricomincia</button>
+	  </div>
+	  <div class="mission-event" id="mission-event" style="display:none"></div>
+	  <div id="mission-skill" style="display:none">
+	    <div class="alignment-track"><div id="alignment-target"></div><div id="alignment-marker"></div></div>
+	    <div id="skill-controls"></div>
+	  </div>
+	  <div id="mission-log"></div>
+	</div>
+
 	<!-- === GIOCO: pulsante toggle in basso a destra === -->
 	<div id="game-toggle" title="Modalità Gioco / Simulazione">🚀</div>
 

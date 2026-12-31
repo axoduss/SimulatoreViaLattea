@@ -3,6 +3,10 @@
         import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
         import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
         import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { GameEngine } from './src/game-engine.js';
+        import { escapeEarthGame } from './src/games/escape-earth.js';
+        import { Settings } from './src/settings.js';
+        import { askProvider, listModels } from './src/ai-providers.js';
 
         // === SCENE SETUP ===
         const scene = new THREE.Scene();
@@ -25,128 +29,55 @@
 		// ============================================================
 		//  MODULO AI — infrastruttura condivisa per tutte le funzioni
 		// ============================================================
-		const AI = {
-		  url: 'http://localhost:11434',
-		  model: 'gemma4:26b',
-		  enabled: false,      // flag globale: settato dal check iniziale
-		  checked: false,      // evita check multipli
-		  cache: new Map(),    // cache risposte (chiave = prompt)
+        const AI = {
+          get provider() { return Settings.value.llm.provider; },
+          get url() { return Settings.value.llm.ollamaUrl; },
+          get model() { return Settings.value.llm.models[this.provider] || ''; },
+          enabled: false,
+          checked: false,
+          cache: new Map(),
+          async init(force = false) {
+            if (this.checked && !force) return this.enabled;
+            this.checked = true;
+            try {
+              const models = await listModels(this.provider, Settings.value.llm, Settings.keys);
+              if (!Settings.value.llm.models[this.provider] && models.length) {
+                Settings.value.llm.models[this.provider] = models[0];
+                Settings.save();
+              }
+              this.enabled = Boolean(this.model && models.includes(this.model));
+            } catch (e) {
+              console.warn('[AI] provider non disponibile:', e);
+              this.enabled = false;
+            }
+            this.updateGlobalUI();
+            return this.enabled;
+          },
+          updateGlobalUI() {
+            document.body.classList.toggle('ai-on', this.enabled);
+            document.body.classList.toggle('ai-off', !this.enabled);
+          },
+          async ask(options) {
+            if (!this.enabled) throw new Error('AI_DISABLED');
+            const { prompt, json = false, stream = false, useCache = false, timeout = 200000, signal = null } = options;
+            const cacheKey = `${this.provider}:${this.model}:${json ? 'json::' : ''}${prompt}`;
+            if (useCache && !stream && this.cache.has(cacheKey)) return this.cache.get(cacheKey);
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeout);
+            if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
+            try {
+              const out = await askProvider(this.provider, Settings.value.llm, Settings.keys, {
+                ...options,
+                signal: controller.signal,
+              });
+              if (useCache && !stream) this.cache.set(cacheKey, out);
+              return out;
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+        };
 
-		  // Check iniziale, da chiamare una volta all'avvio dell'app
-		  async init() {
-			if (this.checked) return this.enabled;
-			this.checked = true;
-			try {
-			  const controller = new AbortController();
-			  const t = setTimeout(() => controller.abort(), 1500);
-			  const res = await fetch(`${this.url}/api/tags`, { signal: controller.signal });
-			  clearTimeout(t);
-			  this.enabled = res.ok;
-			  if (this.enabled) {
-				// opzionale: verifica che il modello richiesto sia presente
-				const data = await res.json();
-				const models = (data.models || []).map(m => m.name);
-				const found = models.some(n => n.startsWith(this.model));
-				if (!found && models.length) {
-				  console.warn(`[AI] Modello "${this.model}" non trovato. Uso "${models[0]}".`);
-				  this.model = models[0]; // fallback sul primo disponibile
-				}
-			  }
-			} catch (e) {
-			  this.enabled = false;
-			}
-			console.log(`[AI] ${this.enabled ? 'attiva ✔ (' + this.model + ')' : 'non disponibile ✖'}`);
-			this.updateGlobalUI();
-			return this.enabled;
-		  },
-		  
-		  
-		  
-
-		  // Aggiorna elementi UI globali che dipendono dallo stato AI
-		  updateGlobalUI() {
-			document.body.classList.toggle('ai-on', this.enabled);
-			document.body.classList.toggle('ai-off', !this.enabled);
-		  },
-
-		  // ---- Funzione parametrica riutilizzabile ----
-		  // options: { prompt, system, json, stream, onChunk, useCache, timeout, signal }
-		  async ask(options) {
-			if (!this.enabled) throw new Error('AI_DISABLED');
-
-			const {
-			  prompt,
-			  system = null,
-			  json = false,
-			  stream = false,
-			  onChunk = null,
-			  useCache = false,
-			  timeout = 200000,
-			  signal = null,        // AbortSignal esterno (es. per annullare al cambio oggetto)
-			} = options;
-
-			// Cache: solo per risposte non-stream
-			const cacheKey = json ? 'json::' + prompt : prompt;
-			if (useCache && !stream && this.cache.has(cacheKey)) {
-			  return this.cache.get(cacheKey);
-			}
-
-			const body = {
-			  model: this.model,
-			  prompt,
-			  stream,
-			  ...(system ? { system } : {}),
-			  ...(json ? { format: 'json' } : {}),
-			};
-
-			const controller = new AbortController();
-			const t = setTimeout(() => controller.abort(), timeout);
-			// se arriva un abort esterno, propaghiamo
-			if (signal) signal.addEventListener('abort', () => controller.abort());
-
-			try {
-			  const res = await fetch(`${this.url}/api/generate`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(body),
-				signal: controller.signal,
-			  });
-			  if (!res.ok) throw new Error('HTTP ' + res.status);
-
-			  if (stream) {
-				const reader = res.body.getReader();
-				const decoder = new TextDecoder();
-				let full = '';
-				while (true) {
-				  const { done, value } = await reader.read();
-				  if (done) break;
-				  const chunk = decoder.decode(value, { stream: true });
-				  for (const line of chunk.split('\n')) {
-					if (!line.trim()) continue;
-					try {
-					  const j = JSON.parse(line);
-					  if (j.response) {
-						let cleanChunk = j.response.replace(/<\/?backspace>|<\|.*?\|>/g, '');
-						full += cleanChunk;
-						if (onChunk) onChunk(j.response, full);
-					  }
-					} catch (_) { /* riga parziale */ }
-				  }
-				}
-				return full;
-			  } else {
-				const data = await res.json();
-				const out = json ? JSON.parse(data.response) : data.response;
-				if (useCache) this.cache.set(cacheKey, out);
-				return out;
-			  }
-			} finally {
-			  clearTimeout(t);
-			}
-		  }
-		};	
-		
-		
 		// === CLASSIFICAZIONE INTENTO (navigazione vs domanda) ===
 		async function classifyQuery(query) {
 		  const system = `Classifichi le richieste per un simulatore 3D del Sistema Solare.
@@ -430,7 +361,9 @@
                 opacity: 0.85
             });
 
-            scene.add(new THREE.Points(geometry, material));
+            const starfield = new THREE.Points(geometry, material);
+            starfield.name = 'Starfield';
+            scene.add(starfield);
         }
         createStars();
 
@@ -1310,6 +1243,7 @@
 		}
 
 		async function narrateObject(obj) {
+		  if (!Settings.value.functioning.aiNarration) return;
 		  const statusEl = document.getElementById('ai-status');
 		  const bodyEl = document.getElementById('ai-narration');
 		  const panel = document.getElementById('ai-panel');
@@ -2135,6 +2069,7 @@
             updateCameraTracking(delta);	
 			controls.update();
 			updateTargetHUD();
+			missionEngine.update(delta);
 			
 			
 			// === LOD TEXTURE SWITCHING ===
@@ -2776,6 +2711,356 @@ async function refineStage(idx) {
 Game.init();
 		
 	
+
+        // ============================================================
+        // PROTOTIPO MISSIONE — adapter tra monolite attuale e GameEngine
+        // ============================================================
+        const missionEls = {
+          toggle: document.getElementById('mission-toggle'),
+          panel: document.getElementById('mission-panel'),
+          phase: document.getElementById('mission-phase'),
+          destination: document.getElementById('mission-destination'),
+          reroll: document.getElementById('mission-reroll'),
+          message: document.getElementById('mission-message'),
+          progress: document.getElementById('mission-progress'),
+          fuel: document.getElementById('mission-fuel'),
+          energy: document.getElementById('mission-energy'),
+          integrity: document.getElementById('mission-integrity'),
+          accuracy: document.getElementById('mission-accuracy'),
+          science: document.getElementById('mission-science'),
+          routes: document.getElementById('mission-routes'),
+          skill: document.getElementById('mission-skill'),
+          skillControls: document.getElementById('skill-controls'),
+          alignmentTarget: document.getElementById('alignment-target'),
+          alignmentMarker: document.getElementById('alignment-marker'),
+                    log: document.getElementById('mission-log'),
+          launch: document.getElementById('mission-launch'),
+          restart: document.getElementById('mission-restart'),
+          event: document.getElementById('mission-event'),
+        };
+        const missionContext = {
+          settings: Settings,
+          scene,
+          camera,
+          controls,
+          clock: {
+            nowDays: () => simulatedDays,
+            pause: () => { isPlaying = false; },
+            resume: () => { isPlaying = true; },
+            setSpeed: (value) => {
+              speedMultiplier = value;
+              const idx = speeds.indexOf(value);
+              if (idx >= 0) {
+                speedIdx = idx;
+                speedControl.innerHTML = '<span>' + value + '</span>x';
+              }
+            },
+          },
+          catalog: {
+            getPosition: (name) => {
+              const body = planets.find(p => p.name === name);
+              return body.mesh.position.clone();
+            },
+            listDestinations: () => planets
+              .filter(p => p.name !== 'Terra')
+              .map(p => ({ name: p.name, distanceAU: p.a / AU_SCALE })),
+            predictPosition: (name, daysAhead) => {
+              const body = planets.find(p => p.name === name);
+              const p = keplerPosition(body, daysFromJ2000 + simulatedDays + daysAhead);
+              return new THREE.Vector3(p.x, p.y, p.z);
+            },
+          },
+          ui: {
+            show: () => missionEls.panel.classList.add('visible'),
+            hide: () => missionEls.panel.classList.remove('visible'),
+            render: (state) => {
+              missionEls.phase.textContent = state.phase;
+              missionEls.destination.textContent = 'Destinazione: ' + state.destination.name + ' · ' + state.durationDays + ' giorni';
+              missionEls.message.textContent = state.message;
+              missionEls.progress.textContent = Math.round(state.progress * 100) + '%';
+              missionEls.fuel.textContent = Math.round(state.fuel);
+              missionEls.energy.textContent = Math.round(state.energy);
+              missionEls.integrity.textContent = Math.round(state.integrity);
+              missionEls.accuracy.textContent = Math.round(state.accuracy);
+              missionEls.science.textContent = Math.round(state.science);
+              missionEls.launch.style.display = state.phase === 'planning' ? '' : 'none';
+              missionEls.routes.style.display = state.phase === 'planning' ? 'flex' : 'none';
+              missionEls.event.style.display = state.phase === 'event' ? 'flex' : 'none';
+              if (state.phase === 'event' && state.currentEvent) {
+                const signature = state.currentEvent.id;
+                if (missionEls.event.dataset.signature !== signature) {
+                  missionEls.event.dataset.signature = signature;
+                  missionEls.event.innerHTML = '';
+                  state.currentEvent.choices.forEach(choice => {
+                    const button = document.createElement('button');
+                    button.textContent = choice.label;
+                    button.addEventListener('click', () => missionEngine.action({ type: 'event-choice', choice: choice.id }));
+                    missionEls.event.appendChild(button);
+                  });
+                }
+              } else {
+                missionEls.event.dataset.signature = '';
+              }
+              missionEls.skill.style.display = state.phase === 'skill' ? 'block' : 'none';
+              if (state.phase === 'skill' && state.skill) {
+                const skill = state.skill;
+                const signature = skill.type + ':' + state.eventIndex;
+                if (missionEls.skillControls.dataset.signature !== signature) {
+                  missionEls.skillControls.dataset.signature = signature;
+                  missionEls.skillControls.innerHTML = '';
+                  const addButton = (label, action, className='') => {
+                    const button = document.createElement('button');
+                    button.textContent = label;
+                    if (className) button.className = className;
+                    button.addEventListener('click', () => missionEngine.action(action));
+                    missionEls.skillControls.appendChild(button);
+                    return button;
+                  };
+                  if (skill.type === 'alignment') {
+                    addButton('Accendi motori', { type:'skill-action', skill:'execute-burn' });
+                  } else if (skill.type === 'stabilization') {
+                    addButton('◀ Thruster sinistro', { type:'skill-action', skill:'thrust', direction:-1 });
+                    addButton('Thruster destro ▶', { type:'skill-action', skill:'thrust', direction:1 });
+                    const meter = document.createElement('div'); meter.className='skill-meter'; meter.innerHTML='<div id="skill-hold-fill"></div>';
+                    missionEls.skillControls.appendChild(meter);
+                  } else if (skill.type === 'signal') {
+                    const slider = document.createElement('input');
+                    slider.type='range'; slider.min='0'; slider.max='100'; slider.value=skill.value;
+                    slider.addEventListener('input', () => missionEngine.action({ type:'skill-action', skill:'tune', value:slider.value }));
+                    missionEls.skillControls.appendChild(slider);
+                    const meter = document.createElement('div'); meter.className='skill-meter'; meter.innerHTML='<div id="skill-signal-fill"></div>';
+                    missionEls.skillControls.appendChild(meter);
+                    addButton('Aggancia segnale', { type:'skill-action', skill:'confirm-signal' });
+                  } else if (skill.type === 'sequence') {
+                    ['cyan','green','amber','red'].forEach(pad => {
+                      addButton(pad.toUpperCase(), { type:'skill-action', skill:'pad', pad }, 'sequence-pad ' + pad);
+                    });
+                  }
+                }
+                const target = skill.type === 'alignment' ? skill.target : skill.type === 'stabilization' ? 50 : 50;
+                missionEls.alignmentTarget.style.left = target + '%';
+                missionEls.alignmentTarget.style.width = skill.type === 'stabilization' ? '24%' : '14%';
+                missionEls.alignmentMarker.style.left = (skill.value ?? 50) + '%';
+                const holdFill = document.getElementById('skill-hold-fill');
+                if (holdFill) holdFill.style.width = Math.min(100, (skill.hold / 4) * 100) + '%';
+                const signalFill = document.getElementById('skill-signal-fill');
+                if (signalFill) signalFill.style.width = Math.max(0, 100 - Math.abs(skill.value - skill.target) * 2) + '%';
+                if (skill.type === 'sequence') {
+                  const pads = [...missionEls.skillControls.querySelectorAll('.sequence-pad')];
+                  pads.forEach(pad => pad.classList.toggle('flash', skill.showing && skill.sequence[skill.flashIndex] === pad.textContent.toLowerCase()));
+                }
+              } else {
+                missionEls.skillControls.dataset.signature = '';
+              }
+              missionEls.log.innerHTML = state.log.map(entry => '• ' + entry).join('<br>');
+            },
+          },
+        };
+        const missionEngine = new GameEngine(missionContext).register(escapeEarthGame);
+        missionEls.toggle.addEventListener('click', () => {
+          if (missionEngine.isRunning) {
+            missionEngine.stop();
+            missionEls.toggle.classList.remove('mission-active');
+          } else {
+            if (Game.isGameMode()) Game.toggleMode();
+            missionEngine.start('escape-earth-prototype');
+            missionEls.toggle.classList.add('mission-active');
+          }
+        });
+        document.getElementById('game-toggle').addEventListener('click', () => {
+          if (missionEngine.isRunning && !Game.isGameMode()) {
+            missionEngine.stop();
+            missionEls.toggle.classList.remove('mission-active');
+          }
+        }, true);
+        missionEls.launch.addEventListener('click', () => missionEngine.action({ type: 'launch' }));
+        missionEls.reroll.addEventListener('click', () => missionEngine.action({ type: 'reroll-destination' }));
+        missionEls.panel.querySelectorAll('[data-route]').forEach(button => {
+          button.addEventListener('click', () => missionEngine.action({ type: 'route', routeId: button.dataset.route }));
+        });
+        missionEls.restart.addEventListener('click', () => missionEngine.action({ type: 'restart' }));
+        missionEls.panel.querySelectorAll('[data-camera]').forEach(button => {
+          button.addEventListener('click', () => missionEngine.action({ type: 'camera', mode: button.dataset.camera }));
+        });
+
+
+        // ============================================================
+        // PANNELLO IMPOSTAZIONI
+        // ============================================================
+        const settingsEls = {
+          toggle: document.getElementById('settings-toggle'),
+          panel: document.getElementById('settings-panel'),
+          close: document.getElementById('settings-close'),
+          quality: document.getElementById('set-quality'),
+          bloom: document.getElementById('set-bloom'),
+          bloomStrength: document.getElementById('set-bloom-strength'),
+          asteroids: document.getElementById('set-asteroids'),
+          orbits: document.getElementById('set-orbits'),
+          starfield: document.getElementById('set-starfield'),
+          defaultSpeed: document.getElementById('set-default-speed'),
+          tts: document.getElementById('set-tts'),
+          aiNarration: document.getElementById('set-ai-narration'),
+          eventDensity: document.getElementById('set-event-density'),
+          skillDifficulty: document.getElementById('set-skill-difficulty'),
+          provider: document.getElementById('set-llm-provider'),
+          ollamaUrl: document.getElementById('set-ollama-url'),
+          openaiUrl: document.getElementById('set-openai-url'),
+          anthropicUrl: document.getElementById('set-anthropic-url'),
+          openaiKey: document.getElementById('set-openai-key'),
+          anthropicKey: document.getElementById('set-anthropic-key'),
+          model: document.getElementById('set-llm-model'),
+          rememberKeys: document.getElementById('set-remember-keys'),
+          refreshModels: document.getElementById('settings-refresh-models'),
+          testAi: document.getElementById('settings-test-ai'),
+          reset: document.getElementById('settings-reset'),
+          save: document.getElementById('settings-save'),
+          status: document.getElementById('settings-status'),
+        };
+
+        function applySettings() {
+          const g = Settings.value.graphics;
+          const ratio = g.quality === 'low' ? 1 : g.quality === 'medium' ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
+          renderer.setPixelRatio(ratio);
+          composer.setPixelRatio?.(ratio);
+          bloomPass.enabled = g.bloom;
+          bloomPass.strength = Number(g.bloomStrength);
+          mainBelt.visible = g.asteroids;
+          kuiperBelt.visible = g.asteroids;
+          scene.traverse(object => {
+            if (object.name === 'Starfield') object.visible = g.starfield;
+            if (object.isLine && object.name !== 'MissionTrajectory') object.visible = g.orbits;
+          });
+          const speed = Number(Settings.value.functioning.defaultSpeed);
+          const idx = speeds.indexOf(speed);
+          if (idx >= 0) {
+            speedIdx = idx;
+            speedMultiplier = speed;
+            speedControl.innerHTML = '<span>' + speed + '</span>x';
+          }
+          TTS.enabled = Boolean(Settings.value.functioning.tts && TTS.supported);
+          audioBtn.classList.toggle('active', TTS.enabled);
+          renderAudioIcon();
+        }
+
+        function populateSettings() {
+          const v = Settings.value;
+          settingsEls.quality.value = v.graphics.quality;
+          settingsEls.bloom.checked = v.graphics.bloom;
+          settingsEls.bloomStrength.value = v.graphics.bloomStrength;
+          settingsEls.asteroids.checked = v.graphics.asteroids;
+          settingsEls.orbits.checked = v.graphics.orbits;
+          settingsEls.starfield.checked = v.graphics.starfield;
+          settingsEls.defaultSpeed.value = String(v.functioning.defaultSpeed);
+          settingsEls.tts.checked = v.functioning.tts;
+          settingsEls.aiNarration.checked = v.functioning.aiNarration;
+          settingsEls.eventDensity.value = v.functioning.missionEventDensity;
+          settingsEls.skillDifficulty.value = v.functioning.skillDifficulty;
+          settingsEls.provider.value = v.llm.provider;
+          settingsEls.ollamaUrl.value = v.llm.ollamaUrl;
+          settingsEls.openaiUrl.value = v.llm.openaiBaseUrl;
+          settingsEls.anthropicUrl.value = v.llm.anthropicBaseUrl;
+          settingsEls.openaiKey.value = Settings.keys.openai || '';
+          settingsEls.anthropicKey.value = Settings.keys.anthropic || '';
+          settingsEls.rememberKeys.checked = v.llm.rememberKeys;
+          updateProviderFields();
+          setModelOptions(v.llm.models[v.llm.provider] ? [v.llm.models[v.llm.provider]] : []);
+        }
+        function updateProviderFields() {
+          document.querySelectorAll('[data-provider-fields]').forEach(el => {
+            el.style.display = el.dataset.providerFields === settingsEls.provider.value ? '' : 'none';
+          });
+        }
+        function setModelOptions(models) {
+          const current = Settings.value.llm.models[settingsEls.provider.value] || '';
+          const all = [...new Set([current, ...models].filter(Boolean))];
+          settingsEls.model.innerHTML = all.length
+            ? all.map(model => `<option value="${model.replaceAll('"','&quot;')}">${model}</option>`).join('')
+            : '<option value="">Nessun modello caricato</option>';
+          settingsEls.model.value = current || all[0] || '';
+        }
+        function readSettingsForm() {
+          Settings.value.graphics = {
+            quality: settingsEls.quality.value,
+            bloom: settingsEls.bloom.checked,
+            bloomStrength: Number(settingsEls.bloomStrength.value),
+            asteroids: settingsEls.asteroids.checked,
+            orbits: settingsEls.orbits.checked,
+            starfield: settingsEls.starfield.checked,
+          };
+          Settings.value.functioning = {
+            defaultSpeed: Number(settingsEls.defaultSpeed.value),
+            tts: settingsEls.tts.checked,
+            aiNarration: settingsEls.aiNarration.checked,
+            missionEventDensity: settingsEls.eventDensity.value,
+            skillDifficulty: settingsEls.skillDifficulty.value,
+          };
+          Settings.value.llm.provider = settingsEls.provider.value;
+          Settings.value.llm.ollamaUrl = settingsEls.ollamaUrl.value.trim();
+          Settings.value.llm.openaiBaseUrl = settingsEls.openaiUrl.value.trim();
+          Settings.value.llm.anthropicBaseUrl = settingsEls.anthropicUrl.value.trim();
+          Settings.value.llm.models[settingsEls.provider.value] = settingsEls.model.value;
+          Settings.value.llm.rememberKeys = settingsEls.rememberKeys.checked;
+          Settings.keys.openai = settingsEls.openaiKey.value.trim();
+          Settings.keys.anthropic = settingsEls.anthropicKey.value.trim();
+        }
+        async function refreshModels() {
+          readSettingsForm();
+          settingsEls.status.textContent = 'Carico i modelli dal provider…';
+          try {
+            const models = await listModels(Settings.value.llm.provider, Settings.value.llm, Settings.keys);
+            setModelOptions(models);
+            if (!settingsEls.model.value && models.length) settingsEls.model.value = models[0];
+            settingsEls.status.textContent = `${models.length} modelli trovati.`;
+          } catch (e) {
+            settingsEls.status.textContent = 'Impossibile caricare i modelli: ' + e.message;
+          }
+        }
+        settingsEls.toggle.addEventListener('click', async () => {
+          populateSettings();
+          settingsEls.panel.classList.add('visible');
+          settingsEls.panel.setAttribute('aria-hidden', 'false');
+          await refreshModels();
+        });
+        settingsEls.close.addEventListener('click', () => {
+          settingsEls.panel.classList.remove('visible');
+          settingsEls.panel.setAttribute('aria-hidden', 'true');
+        });
+        settingsEls.panel.addEventListener('click', event => {
+          if (event.target === settingsEls.panel) settingsEls.close.click();
+        });
+        settingsEls.provider.addEventListener('change', async () => {
+          updateProviderFields();
+          setModelOptions([]);
+          await refreshModels();
+        });
+        settingsEls.refreshModels.addEventListener('click', refreshModels);
+        settingsEls.testAi.addEventListener('click', async () => {
+          readSettingsForm();
+          Settings.save();
+          settingsEls.status.textContent = 'Verifico il provider…';
+          const ok = await AI.init(true);
+          settingsEls.status.textContent = ok
+            ? `Provider attivo: ${AI.provider} · ${AI.model}`
+            : 'Provider non raggiungibile o modello non disponibile.';
+        });
+        settingsEls.save.addEventListener('click', async () => {
+          readSettingsForm();
+          Settings.save();
+          applySettings();
+          AI.cache.clear();
+          const ok = await AI.init(true);
+          settingsEls.status.textContent = ok
+            ? 'Impostazioni salvate e applicate.'
+            : 'Impostazioni salvate. Provider LLM non raggiungibile.';
+        });
+        settingsEls.reset.addEventListener('click', () => {
+          Settings.reset();
+          populateSettings();
+          applySettings();
+          settingsEls.status.textContent = 'Impostazioni predefinite ripristinate.';
+        });
+        applySettings();
+
 		AI.init();
 		animate();
 		
