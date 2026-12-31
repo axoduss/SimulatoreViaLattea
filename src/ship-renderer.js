@@ -1,102 +1,996 @@
 import * as THREE from 'three';
 
+/* =============================================================================
+ *  ship-renderer.js — versione ad alta qualità
+ *  Interfaccia invariata:
+ *    createShip()               -> THREE.Group 'MissionShip'
+ *        userData = { flames, habitatRing, beacon, exterior, cockpit }
+ *    createTrajectoryLine(pts)  -> THREE.Line 'MissionTrajectory'
+ *  Solo three.js: tutte le texture sono procedurali (canvas).
+ * ============================================================================= */
+
+const TAU = Math.PI * 2;
+const HAS_DOM = typeof document !== 'undefined';
+const UP = new THREE.Vector3(0, 1, 0);
+
+/* ----------------------------------------------------------------------------
+ *  Utilità generiche
+ * -------------------------------------------------------------------------- */
+
+// PRNG deterministico (mulberry32): la nave è identica a ogni avvio
+function seeded(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function canvasTexture(width, height, draw, { srgb = true, repeat = null } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  draw(canvas.getContext('2d'), width, height);
+  const tex = new THREE.CanvasTexture(canvas);
+  if (srgb && 'SRGBColorSpace' in THREE) tex.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) {
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat[0], repeat[1]);
+  }
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function cloneTexture(tex, rx, ry) {
+  if (!tex) return null;
+  const t = tex.clone();
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.needsUpdate = true;
+  return t;
+}
+
+// Lathe con asse lungo Z (profilo espresso come [raggio, z], z crescente)
+function latheZ(profile, segments = 48) {
+  const g = new THREE.LatheGeometry(profile.map(([r, z]) => new THREE.Vector2(r, z)), segments);
+  g.rotateX(Math.PI / 2);
+  return g;
+}
+
+// Box con spigoli arrotondati (ExtrudeGeometry + bevel), centrato
+function roundedBoxGeometry(w, h, d, r = 0.02) {
+  const b = Math.min(r, w / 4, h / 4, d / 4);
+  const sw = w - 2 * b;
+  const sh = h - 2 * b;
+  const cr = Math.min(b, sw / 2, sh / 2);
+  const x0 = -sw / 2;
+  const y0 = -sh / 2;
+  const s = new THREE.Shape();
+  s.moveTo(x0 + cr, y0);
+  s.lineTo(x0 + sw - cr, y0);
+  s.quadraticCurveTo(x0 + sw, y0, x0 + sw, y0 + cr);
+  s.lineTo(x0 + sw, y0 + sh - cr);
+  s.quadraticCurveTo(x0 + sw, y0 + sh, x0 + sw - cr, y0 + sh);
+  s.lineTo(x0 + cr, y0 + sh);
+  s.quadraticCurveTo(x0, y0 + sh, x0, y0 + sh - cr);
+  s.lineTo(x0, y0 + cr);
+  s.quadraticCurveTo(x0, y0, x0 + cr, y0);
+  const g = new THREE.ExtrudeGeometry(s, {
+    depth: Math.max(d - 2 * b, 0.001),
+    bevelEnabled: true,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelSegments: 3,
+    curveSegments: 4,
+  });
+  g.center();
+  return g;
+}
+
+// Posiziona un oggetto (geometria cilindrica alta 1 lungo Y) fra due punti
+const _dir = new THREE.Vector3();
+function placeBetween(obj, a, b) {
+  _dir.subVectors(b, a);
+  const len = _dir.length();
+  obj.position.copy(a).addScaledVector(_dir, 0.5);
+  obj.quaternion.setFromUnitVectors(UP, _dir.normalize());
+  obj.scale.set(1, len, 1);
+  return obj;
+}
+
+function makeInstanced(geometry, material, count, setup) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  const d = new THREE.Object3D();
+  const c = new THREE.Color();
+  for (let i = 0; i < count; i++) {
+    d.position.set(0, 0, 0);
+    d.quaternion.identity();
+    d.scale.set(1, 1, 1);
+    const color = setup(i, d);
+    d.updateMatrix();
+    mesh.setMatrixAt(i, d.matrix);
+    if (color !== undefined) mesh.setColorAt(i, c.set(color));
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.frustumCulled = false; // le istanze sono sparse: evita culling errato
+  return mesh;
+}
+
+function glowSprite(color, size, opacity = 1) {
+  const tex = getTextures().glow;
+  if (!tex) return new THREE.Object3D();
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: tex,
+      color,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }),
+  );
+  sprite.scale.setScalar(size);
+  sprite.raycast = () => {}; // gli aloni non devono interferire col picking
+  return sprite;
+}
+
+function blinker(sprite, period, phase = 0, duty = 0.07) {
+  if (!sprite.material) return;
+  sprite.onBeforeRender = () => {
+    const t = (performance.now() / 1000 / period + phase) % 1;
+    sprite.material.opacity = t < duty ? 1 : 0;
+  };
+}
+
+function enableShadows(root) {
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (mats.some(m => m.transparent || m.isMeshBasicMaterial)) return;
+    o.castShadow = true;
+    o.receiveShadow = true;
+  });
+}
+
+// Fiamma: lathe con sfumatura in vertex color (additiva: nero = trasparente)
+function flameGeometry(radius, length, yStart, power) {
+  const pts = [];
+  const n = 28;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const r = radius * Math.pow(1 - t, power) * (1 + 0.22 * Math.sin(t * Math.PI));
+    pts.push(new THREE.Vector2(Math.max(r, 0.0001), yStart + t * length));
+  }
+  const g = new THREE.LatheGeometry(pts, 32);
+  const pos = g.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const t = (pos.getY(i) - yStart) / length;
+    const k = Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 1.6);
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = k;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+/* ----------------------------------------------------------------------------
+ *  Texture procedurali (create una sola volta e condivise)
+ * -------------------------------------------------------------------------- */
+
+let TEXTURES = null;
+
+function getTextures() {
+  if (TEXTURES) return TEXTURES;
+  if (!HAS_DOM) return (TEXTURES = {});
+  const layout = panelLayout(1024, 512, 8);
+  TEXTURES = {
+    hull: canvasTexture(1024, 512, (c, w, h) => drawHull(c, w, h, layout), { repeat: [3, 3] }),
+    hullBump: canvasTexture(1024, 512, (c, w, h) => drawHullBump(c, w, h, layout), { srgb: false, repeat: [3, 3] }),
+    solar: canvasTexture(512, 256, drawSolar),
+    radiator: canvasTexture(256, 256, drawRadiator, { repeat: [3, 1] }),
+    glow: canvasTexture(128, 128, drawGlow),
+    screens: [drawScreenNav, drawScreenSystems, drawScreenEngine].map(fn => canvasTexture(512, 288, fn)),
+    hud: canvasTexture(512, 320, drawHud),
+  };
+  return TEXTURES;
+}
+
+function panelLayout(w, h, rows) {
+  const rnd = seeded(7);
+  const out = [];
+  const rh = h / rows;
+  for (let r = 0; r < rows; r++) {
+    let x = 0;
+    while (x < w - 1) {
+      const pw = Math.min(w - x, 70 + rnd() * 160);
+      out.push({ x, y: r * rh, w: pw, h: rh, tone: rnd(), mark: rnd() });
+      x += pw;
+    }
+  }
+  return out;
+}
+
+function drawHull(ctx, w, h, layout) {
+  ctx.fillStyle = '#cdd5df';
+  ctx.fillRect(0, 0, w, h);
+  for (const p of layout) {
+    const v = 196 + Math.round(p.tone * 34);
+    ctx.fillStyle = `rgb(${v - 6},${v},${Math.min(255, v + 10)})`;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    if (p.mark > 0.9 && p.w > 60) {
+      ctx.fillStyle = 'rgba(255,122,47,0.9)';
+      ctx.fillRect(p.x + 8, p.y + p.h - 16, Math.min(46, p.w - 16), 6);
+    } else if (p.mark < 0.06 && p.w > 80) {
+      ctx.fillStyle = 'rgba(40,52,70,0.55)';
+      ctx.font = 'bold 14px monospace';
+      ctx.fillText('M-' + Math.floor(p.tone * 90 + 10), p.x + 8, p.y + 20);
+    }
+  }
+  const rnd = seeded(21);
+  for (let i = 0; i < 7000; i++) {
+    ctx.fillStyle = `rgba(25,35,50,${(rnd() * 0.05).toFixed(3)})`;
+    ctx.fillRect(rnd() * w, rnd() * h, 1 + rnd() * 3, 1 + rnd() * 3);
+  }
+  ctx.strokeStyle = 'rgba(30,40,55,0.75)';
+  ctx.lineWidth = 2;
+  for (const p of layout) ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+  ctx.fillStyle = 'rgba(55,65,80,0.65)';
+  for (const p of layout) {
+    for (let x = p.x + 7; x < p.x + p.w - 5; x += 13) {
+      ctx.fillRect(x, p.y + 5, 2, 2);
+      ctx.fillRect(x, p.y + p.h - 7, 2, 2);
+    }
+  }
+}
+
+function drawHullBump(ctx, w, h, layout) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  for (const p of layout) if (p.tone > 0.7) ctx.fillRect(p.x + 4, p.y + 4, p.w - 8, p.h - 8);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 3;
+  for (const p of layout) ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+  ctx.fillStyle = '#555555';
+  for (const p of layout) {
+    for (let x = p.x + 7; x < p.x + p.w - 5; x += 13) {
+      ctx.fillRect(x, p.y + 5, 2, 2);
+      ctx.fillRect(x, p.y + p.h - 7, 2, 2);
+    }
+  }
+}
+
+function drawSolar(ctx, w, h) {
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#0a2a5e');
+  g.addColorStop(0.5, '#1a4b8f');
+  g.addColorStop(1, '#081f4a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  const cols = 8, rows = 4, cw = w / cols, ch = h / rows;
+  const rnd = seeded(3);
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < rows; j++) {
+      const x = i * cw, y = j * ch;
+      ctx.fillStyle = `rgba(${(20 + rnd() * 20) | 0},${(60 + rnd() * 30) | 0},${(130 + rnd() * 40) | 0},0.55)`;
+      ctx.fillRect(x + 3, y + 3, cw - 6, ch - 6);
+      ctx.strokeStyle = 'rgba(190,210,235,0.28)';
+      ctx.lineWidth = 1;
+      for (let k = 1; k < 4; k++) {
+        ctx.beginPath();
+        ctx.moveTo(x + 3, y + (ch * k) / 4);
+        ctx.lineTo(x + cw - 3, y + (ch * k) / 4);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.strokeStyle = '#c9d3df';
+  ctx.lineWidth = 3;
+  for (let i = 0; i <= cols; i++) { ctx.beginPath(); ctx.moveTo(i * cw, 0); ctx.lineTo(i * cw, h); ctx.stroke(); }
+  for (let j = 0; j <= rows; j++) { ctx.beginPath(); ctx.moveTo(0, j * ch); ctx.lineTo(w, j * ch); ctx.stroke(); }
+}
+
+function drawRadiator(ctx, w, h) {
+  ctx.fillStyle = '#6f1616';
+  ctx.fillRect(0, 0, w, h);
+  for (let x = 0; x < w; x += 16) {
+    ctx.fillStyle = '#9a2a24';
+    ctx.fillRect(x, 0, 10, h);
+    ctx.fillStyle = '#b8463a';
+    ctx.fillRect(x + 2, 0, 2, h);
+  }
+  ctx.fillStyle = '#3a3f48';
+  ctx.fillRect(0, 0, w, 10);
+  ctx.fillRect(0, h - 10, w, 10);
+}
+
+function drawGlow(ctx, w, h) {
+  const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.2, 'rgba(255,255,255,0.65)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.18)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function screenFrame(ctx, w, h, title, accent) {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#04131f');
+  g.addColorStop(1, '#020a12');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.12;
+  ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+  for (let y = 0; y < h; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = accent;
+  ctx.font = 'bold 22px monospace';
+  ctx.fillText(title, 16, 30);
+  ctx.fillRect(16, 38, 140, 2);
+}
+
+function drawScreenNav(ctx, w, h) {
+  const c = '#38bdf8';
+  screenFrame(ctx, w, h, 'NAV / TRAJ', c);
+  const cx = 150, cy = 165, R = 105;
+  ctx.strokeStyle = c;
+  ctx.lineWidth = 2;
+  for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(cx, cy, (R * i) / 3, 0, TAU); ctx.stroke(); }
+  ctx.beginPath();
+  ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+  ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(56,189,248,0.22)';
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, -1.1, -0.35); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#ffb86b';
+  ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.ellipse(cx + 10, cy - 5, 80, 45, 0.4, 0, TAU); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath(); ctx.arc(cx + 78, cy + 20, 5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#e0f2fe';
+  ctx.font = '18px monospace';
+  ['VEL  7.82 km/s', 'ALT  412.6 km', 'INC  51.6°', 'T-   00:14:32', 'DV   1.24 km/s']
+    .forEach((s, i) => ctx.fillText(s, 290, 80 + i * 36));
+}
+
+function drawScreenSystems(ctx, w, h) {
+  const c = '#22c55e';
+  screenFrame(ctx, w, h, 'SYS STATUS', c);
+  const labels = ['PWR', 'O2', 'H2O', 'CO2', 'HULL', 'COMM', 'THRM', 'FUEL'];
+  const vals = [0.86, 0.92, 0.74, 0.18, 0.97, 0.81, 0.63, 0.55];
+  ctx.font = '16px monospace';
+  labels.forEach((l, i) => {
+    const y = 62 + i * 27;
+    ctx.fillStyle = '#bbf7d0';
+    ctx.fillText(l, 16, y + 13);
+    ctx.fillStyle = 'rgba(34,197,94,0.15)';
+    ctx.fillRect(90, y, 300, 16);
+    ctx.fillStyle = vals[i] < 0.3 ? '#f59e0b' : c;
+    ctx.fillRect(90, y, 300 * vals[i], 16);
+    ctx.fillStyle = '#dcfce7';
+    ctx.fillText(String(Math.round(vals[i] * 100)).padStart(3, ' ') + '%', 405, y + 13);
+  });
+}
+
+function drawScreenEngine(ctx, w, h) {
+  const c = '#f59e0b';
+  screenFrame(ctx, w, h, 'ENGINE', c);
+  ctx.strokeStyle = 'rgba(245,158,11,0.4)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(16, 60, 300, 200);
+  ctx.strokeStyle = c;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let x = 0; x <= 300; x += 4) {
+    const y = 200 - 90 * (1 - Math.exp(-x / 70)) - 8 * Math.sin(x / 9);
+    if (x === 0) ctx.moveTo(16 + x, y); else ctx.lineTo(16 + x, y);
+  }
+  ctx.stroke();
+  for (const [i, v, l] of [[0, 0.78, 'THR'], [1, 0.42, 'TMP']]) {
+    const gx = 410, gy = 105 + i * 105, gr = 38;
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = 'rgba(245,158,11,0.25)';
+    ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * 2.25); ctx.stroke();
+    ctx.strokeStyle = c;
+    ctx.beginPath(); ctx.arc(gx, gy, gr, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * v)); ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(l, gx, gy + 6);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawHud(ctx, w, h) {
+  ctx.clearRect(0, 0, w, h);
+  const c = '#5eead4';
+  const cx = w / 2, cy = h / 2;
+  ctx.strokeStyle = c;
+  ctx.fillStyle = c;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(cx, cy, 18, 0, TAU); ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx - 50, cy); ctx.lineTo(cx - 22, cy);
+  ctx.moveTo(cx + 22, cy); ctx.lineTo(cx + 50, cy);
+  ctx.moveTo(cx, cy - 22); ctx.lineTo(cx, cy - 34);
+  ctx.stroke();
+  ctx.font = '14px monospace';
+  for (const p of [-2, -1, 1, 2]) {
+    const y = cy - p * 50;
+    ctx.setLineDash(p < 0 ? [8, 6] : []);
+    ctx.beginPath();
+    ctx.moveTo(cx - 120, y); ctx.lineTo(cx - 70, y);
+    ctx.moveTo(cx + 70, y); ctx.lineTo(cx + 120, y);
+    ctx.stroke();
+    ctx.fillText(String(p * 10), cx + 126, y + 5);
+  }
+  ctx.setLineDash([]);
+  for (let i = -10; i <= 10; i++) {
+    const x = cx + i * 20;
+    const hh = i % 5 === 0 ? 14 : 7;
+    ctx.beginPath(); ctx.moveTo(x, 18); ctx.lineTo(x, 18 + hh); ctx.stroke();
+  }
+  ctx.fillText('HDG 274', cx - 30, 52);
+  ctx.fillText('SPD 7.82', 16, cy + 5);
+  ctx.fillText('ALT 412', w - 90, cy + 5);
+  ctx.strokeRect(10, cy - 14, 84, 26);
+  ctx.strokeRect(w - 96, cy - 14, 86, 26);
+}
+
+/* ----------------------------------------------------------------------------
+ *  Profilo dello scafo (condiviso per posizionare i dettagli in superficie)
+ * -------------------------------------------------------------------------- */
+
+const HULL_PROFILE = [
+  [0.0, -1.02], [0.17, -1.02], [0.245, -0.985], [0.275, -0.92], [0.282, -0.7],
+  [0.276, -0.3], [0.262, 0.1], [0.243, 0.5], [0.222, 0.8], [0.206, 0.95],
+];
+
+function hullRadius(z) {
+  const P = HULL_PROFILE;
+  for (let i = 1; i < P.length; i++) {
+    const [r0, z0] = P[i - 1];
+    const [r1, z1] = P[i];
+    if (z1 === z0) continue;
+    if (z <= z1) {
+      const t = THREE.MathUtils.clamp((z - z0) / (z1 - z0), 0, 1);
+      return r0 + (r1 - r0) * t;
+    }
+  }
+  return P[P.length - 1][0];
+}
+
+/* =============================================================================
+ *  NAVE
+ * ============================================================================= */
+
 export function createShip() {
+  const T = getTextures();
+
   const ship = new THREE.Group();
   ship.name = 'MissionShip';
   const exterior = new THREE.Group();
   exterior.name = 'Exterior';
   ship.add(exterior);
 
-  const hull = new THREE.MeshStandardMaterial({ color: 0xd9e1ec, metalness: 0.78, roughness: 0.24 });
-  const hullDark = new THREE.MeshStandardMaterial({ color: 0x273242, metalness: 0.72, roughness: 0.32 });
-  const accent = new THREE.MeshStandardMaterial({ color: 0xff7a2f, metalness: 0.38, roughness: 0.34, emissive: 0x3d1200 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x72dcff, metalness: 0.12, roughness: 0.08, emissive: 0x07475e, transparent: true, opacity: 0.92 });
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x123a6d, metalness: 0.55, roughness: 0.28, emissive: 0x03182e });
-  const radiatorMat = new THREE.MeshStandardMaterial({ color: 0x8f1d1d, metalness: 0.35, roughness: 0.42, emissive: 0x2b0303, side: THREE.DoubleSide });
+  /* ---------------------------- Materiali ---------------------------- */
+  const hull = new THREE.MeshPhysicalMaterial({
+    color: T.hull ? 0xffffff : 0xd9e1ec,
+    map: T.hull ?? null,
+    bumpMap: T.hullBump ?? null,
+    bumpScale: 0.7,
+    metalness: 0.6,
+    roughness: 0.34,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.28,
+  });
+  const hullRing = hull.clone();
+  hullRing.map = cloneTexture(T.hull, 12, 1);
+  hullRing.bumpMap = cloneTexture(T.hullBump, 12, 1);
+
+  const hullDark = new THREE.MeshStandardMaterial({ color: 0x2a3546, metalness: 0.72, roughness: 0.36 });
+  const accent = new THREE.MeshPhysicalMaterial({
+    color: 0xff7a2f, metalness: 0.38, roughness: 0.3, emissive: 0x3d1200,
+    clearcoat: 0.6, clearcoatRoughness: 0.2,
+  });
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0x72dcff, metalness: 0.1, roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05,
+    emissive: 0x053a52, emissiveIntensity: 0.8, transparent: true, opacity: 0.88,
+  });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xd4a24c, metalness: 1, roughness: 0.42 });
+  const trussMat = new THREE.MeshStandardMaterial({ color: 0x8c96a3, metalness: 0.8, roughness: 0.35 });
+  const nozzleMat = new THREE.MeshStandardMaterial({
+    color: 0x5b6270, metalness: 0.9, roughness: 0.28, emissive: 0x2a0d00,
+    emissiveIntensity: 0.6, side: THREE.DoubleSide,
+  });
+  const panelCells = new THREE.MeshStandardMaterial({
+    color: T.solar ? 0xffffff : 0x123a6d, map: T.solar ?? null,
+    metalness: 0.55, roughness: 0.24, emissive: 0x03182e,
+  });
+  const panelBack = new THREE.MeshStandardMaterial({ color: 0xc7ccd3, metalness: 0.2, roughness: 0.7 });
+  const radiatorMat = new THREE.MeshStandardMaterial({
+    color: T.radiator ? 0xffffff : 0x8f1d1d, map: T.radiator ?? null,
+    metalness: 0.35, roughness: 0.42, emissive: 0x2b0303, side: THREE.DoubleSide,
+  });
+  const dishMat = new THREE.MeshStandardMaterial({ color: 0xe8edf3, metalness: 0.3, roughness: 0.45, side: THREE.DoubleSide });
+  const windowGlow = new THREE.MeshBasicMaterial({ color: 0xffe2a8, toneMapped: false });
 
   const add = (mesh, x = 0, y = 0, z = 0, parent = exterior) => {
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return mesh;
   };
+  const rnd = seeded(42);
 
-  // Scafo principale segmentato
-  const mainHull = add(new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.27, 1.85, 28), hull));
-  mainHull.rotation.x = Math.PI / 2;
-  const nose = add(new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.78, 28), accent), 0, 0, 1.28);
-  nose.rotation.x = Math.PI / 2;
-  const commandDeck = add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 28, 18), hull), 0, 0.1, 0.72);
-  commandDeck.scale.set(0.92, 0.72, 1.45);
-  const canopy = add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 28, 18), glass), 0, 0.2, 0.82);
-  canopy.scale.set(0.78, 0.52, 1.35);
+  /* ----------------------- Scafo principale ----------------------- */
+  add(new THREE.Mesh(latheZ(HULL_PROFILE, 64), hull));
 
-  for (const z of [-0.62, -0.18, 0.28, 0.62]) {
-    const ring = add(new THREE.Mesh(new THREE.TorusGeometry(0.245, 0.018, 10, 36), accent), 0, 0, z);
-    ring.rotation.x = Math.PI / 2;
+  // Ogiva (stesso colore accento della vecchia "nose")
+  const noseProfile = [];
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    noseProfile.push([0.207 * Math.sqrt(1 - 0.86 * t * t), 0.94 + t * 0.62]);
+  }
+  add(new THREE.Mesh(latheZ(noseProfile, 64), accent));
+
+  // Porta di attracco
+  const dock = add(new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.06, 40), hullDark), 0, 0, 1.585);
+  dock.rotation.x = Math.PI / 2;
+  add(new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.012, 10, 40), hull), 0, 0, 1.615);
+  add(new THREE.Mesh(new THREE.CircleGeometry(0.06, 32), new THREE.MeshStandardMaterial({ color: 0x0b1018, metalness: 0.6, roughness: 0.5 })), 0, 0, 1.6155);
+
+  // Sensori (star tracker) sull'ogiva
+  for (const side of [-1, 1]) {
+    const a = side * 0.9;
+    const r = 0.17;
+    const tracker = add(new THREE.Mesh(roundedBoxGeometry(0.06, 0.05, 0.08, 0.012), hullDark), Math.sin(a) * r, Math.cos(a) * r * 0.2 - 0.05, 1.18);
+    tracker.rotation.z = -a;
+    add(new THREE.Mesh(new THREE.CircleGeometry(0.018, 20), glass), tracker.position.x, tracker.position.y, 1.221);
   }
 
-  // Anello abitativo rotante
+  // Ponte di comando + cupola con nervature
+  const commandDeck = add(new THREE.Mesh(new THREE.SphereGeometry(0.24, 48, 28), hull), 0, 0.1, 0.72);
+  commandDeck.scale.set(0.92, 0.72, 1.45);
+
+  const canopy = new THREE.Group();
+  canopy.position.set(0, 0.2, 0.82);
+  canopy.scale.set(0.78, 0.52, 1.35);
+  exterior.add(canopy);
+  canopy.add(new THREE.Mesh(new THREE.SphereGeometry(0.19, 48, 28), glass));
+  const ribGeo = r => new THREE.TorusGeometry(r, 0.007, 6, 48, Math.PI);
+  for (const z of [-0.1, 0, 0.1]) {
+    const rib = new THREE.Mesh(ribGeo(Math.sqrt(0.192 * 0.192 - z * z)), hullDark);
+    rib.position.z = z;
+    canopy.add(rib);
+  }
+  const spine = new THREE.Mesh(ribGeo(0.192), hullDark);
+  spine.rotation.y = Math.PI / 2;
+  canopy.add(spine);
+
+  // Anelli strutturali
+  for (const z of [-0.86, -0.62, 0.3, 0.6]) {
+    add(new THREE.Mesh(new THREE.TorusGeometry(hullRadius(z) + 0.004, 0.016, 12, 64), accent), 0, 0, z);
+  }
+
+  // Greeble (dettagli di superficie) istanziati
+  exterior.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hullDark, 70, (i, d) => {
+    let z, a;
+    do {
+      z = -0.95 + rnd() * 1.8;
+      a = rnd() * TAU;
+    } while ((z > 0.3 && Math.sin(a) > 0.2) || Math.abs(z + 0.18) < 0.16 || Math.abs(Math.sin(a)) < 0.3);
+    const sx = 0.03 + rnd() * 0.07;
+    const sy = 0.012 + rnd() * 0.03;
+    const sz = 0.04 + rnd() * 0.14;
+    const r = hullRadius(z) + sy * 0.35;
+    d.position.set(Math.cos(a) * r, Math.sin(a) * r, z);
+    d.rotation.z = a - Math.PI / 2;
+    d.scale.set(sx, sy, sz);
+  }));
+
+  // Oblò laterali dello scafo
+  const winSlots = [];
+  for (let i = 0; i < 12; i++) {
+    const z = -0.62 + i * 0.12;
+    if (Math.abs(z + 0.18) < 0.12) continue;
+    for (const side of [-1, 1]) for (const yy of [0.08, -0.02]) winSlots.push([side, z, yy]);
+  }
+  exterior.add(makeInstanced(
+    new THREE.BoxGeometry(0.012, 0.035, 0.07),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    winSlots.length,
+    (i, d) => {
+      const [side, z, yy] = winSlots[i];
+      const r = hullRadius(z);
+      d.position.set(side * (Math.sqrt(r * r - yy * yy) + 0.003), yy, z);
+      const p = rnd();
+      return p < 0.75 ? 0xbfefff : p < 0.9 ? 0xffe2a8 : 0x1f2937;
+    },
+  ));
+
+  // Serbatoio in foglio d'oro (MLI) sotto lo scafo
+  const tank = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.3, 8, 24), gold), 0, -0.27, 0.22);
+  tank.rotation.x = Math.PI / 2;
+  for (const z of [0.12, 0.32]) {
+    add(new THREE.Mesh(new THREE.TorusGeometry(0.073, 0.008, 8, 32), hullDark), 0, -0.27, z);
+  }
+
+  /* ---------------------- Anello abitativo rotante ---------------------- */
   const habitatRing = new THREE.Group();
+  habitatRing.name = 'HabitatRing';
   habitatRing.position.z = -0.18;
   exterior.add(habitatRing);
-  const ringMesh = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.11, 16, 64), hull);
-  habitatRing.add(ringMesh);
+
+  const R = 0.72, r = 0.11;
+  habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(R, r, 24, 128), hullRing));
+  for (const rad of [R + r - 0.004, R - r + 0.004]) {
+    habitatRing.add(new THREE.Mesh(new THREE.TorusGeometry(rad, 0.012, 8, 128), hullDark));
+  }
+
+  // Mozzo
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.15, 48), hullDark);
+  hub.rotation.x = Math.PI / 2;
+  habitatRing.add(hub);
+  for (const z of [-0.075, 0.075]) {
+    const lip = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.012, 8, 64), accent);
+    lip.position.z = z;
+    habitatRing.add(lip);
+  }
+  // Nervature del mozzo
+  habitatRing.add(makeInstanced(new THREE.BoxGeometry(1, 1, 1), hull, 24, (i, d) => {
+    const a = (i / 24) * TAU;
+    d.position.set(Math.cos(a) * 0.318, Math.sin(a) * 0.318, 0);
+    d.rotation.z = a;
+    d.scale.set(0.02, 0.03, 0.13);
+  }));
+
+  // Moduli abitativi, raggi e condotti
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+  const moduleGeo = roundedBoxGeometry(0.26, 0.23, 0.3, 0.035);
+  const moduleWinGeo = new THREE.BoxGeometry(0.008, 0.05, 0.2);
+  const spokeGeo = new THREE.CylinderGeometry(0.022, 0.022, 1, 12);
+  const conduitGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 8);
+  const collarGeo = new THREE.CylinderGeometry(0.034, 0.034, 1, 16);
+  const liftGeo = roundedBoxGeometry(0.07, 0.07, 0.07, 0.012);
+
   for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2;
-    const module = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 0.3), i % 2 ? accent : hullDark);
-    module.position.set(Math.cos(angle) * 0.72, Math.sin(angle) * 0.72, 0);
+    const angle = (i / 8) * TAU;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+
+    const module = new THREE.Mesh(moduleGeo, i % 2 ? accent : hullDark);
+    module.position.set(ca * R, sa * R, 0);
     module.rotation.z = angle;
     habitatRing.add(module);
-    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.62, 8), hullDark);
-    spoke.position.set(Math.cos(angle) * 0.36, Math.sin(angle) * 0.36, 0);
-    spoke.rotation.z = angle + Math.PI / 2;
-    habitatRing.add(spoke);
+
+    const win = new THREE.Mesh(moduleWinGeo, windowGlow); // finestra panoramica esterna
+    win.position.x = 0.132;
+    module.add(win);
+
+    const a = v(ca * 0.32, sa * 0.32, 0);
+    const b = v(ca * (R - r + 0.01), sa * (R - r + 0.01), 0);
+    habitatRing.add(placeBetween(new THREE.Mesh(spokeGeo, trussMat), a, b));
+    for (const z of [-0.035, 0.035]) {
+      habitatRing.add(placeBetween(new THREE.Mesh(conduitGeo, hullDark), v(a.x, a.y, z), v(b.x, b.y, z)));
+    }
+    for (const t of [0.05, 0.95]) {
+      habitatRing.add(placeBetween(
+        new THREE.Mesh(collarGeo, hullDark),
+        a.clone().lerp(b, t - 0.03),
+        a.clone().lerp(b, t + 0.03),
+      ));
+    }
+    if (i % 2 === 0) { // cabina dell'ascensore sui raggi pari
+      const lift = new THREE.Mesh(liftGeo, accent);
+      lift.position.copy(a.clone().lerp(b, 0.55));
+      lift.rotation.z = angle;
+      habitatRing.add(lift);
+    }
   }
 
-  // Pannelli solari e radiatori
+  // Oblò lungo l'anello (evitando i moduli)
+  const ringWin = [];
+  const step = TAU / 8;
+  for (let k = 0; k < 96; k++) {
+    const a = (k / 96) * TAU;
+    const frac = (a / step) % 1;
+    if (Math.min(frac, 1 - frac) * step < 0.2) continue;
+    for (const z of [-0.04, 0.04]) ringWin.push([a, z]);
+  }
+  habitatRing.add(makeInstanced(
+    new THREE.BoxGeometry(0.006, 0.026, 0.02),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    ringWin.length,
+    (i, d) => {
+      const [a, z] = ringWin[i];
+      const rr = R + Math.sqrt(r * r - z * z) + 0.001;
+      d.position.set(Math.cos(a) * rr, Math.sin(a) * rr, z);
+      d.rotation.z = a;
+      const p = rnd();
+      return p < 0.7 ? 0xbfefff : p < 0.88 ? 0xffe2a8 : 0x1f2937;
+    },
+  ));
+
+  /* ---------------------- Pannelli solari ---------------------- */
+  const panelGeo = new THREE.BoxGeometry(0.62, 0.016, 0.72);
+  const panelMats = [panelBack, panelBack, panelCells, panelBack, panelBack, panelBack]; // celle su +Y
+  const rimXGeo = new THREE.BoxGeometry(0.63, 0.024, 0.016);
+  const rimZGeo = new THREE.BoxGeometry(0.016, 0.024, 0.72);
+  const bracketGeo = new THREE.BoxGeometry(0.08, 0.03, 0.08);
+  const boomGeo = new THREE.CylinderGeometry(0.026, 0.026, 1, 12);
+
   for (const side of [-1, 1]) {
-    const boom = add(new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.15, 10), hullDark), side * 0.72, 0.08, -0.72);
-    boom.rotation.z = Math.PI / 2;
+    const array = new THREE.Group();
+    array.name = side < 0 ? 'SolarArrayL' : 'SolarArrayR';
+    array.position.set(0, 0.08, -0.72);
+    exterior.add(array);
+
+    // Giunto rotante
+    const joint = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.1, 32), hullDark);
+    joint.rotation.z = Math.PI / 2;
+    joint.position.x = side * 0.31;
+    array.add(joint);
+    const jointRing = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.01, 8, 32), accent);
+    jointRing.rotation.y = Math.PI / 2;
+    jointRing.position.x = side * 0.345;
+    array.add(jointRing);
+
+    // Trave
+    array.add(placeBetween(new THREE.Mesh(boomGeo, trussMat), v(side * 0.36, -0.03, 0), v(side * 2.7, -0.03, 0)));
+
+    // Pannelli
     for (let i = 0; i < 3; i++) {
-      const panel = add(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.025, 0.72), panelMat), side * (1.05 + i * 0.64), 0.08, -0.72);
-      panel.rotation.y = side * 0.04;
-      const frame = add(new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.012, 0.05), hull), panel.position.x, 0.1, -0.72);
-      frame.rotation.y = panel.rotation.y;
+      const p = new THREE.Group();
+      p.position.x = side * (1.05 + i * 0.64);
+      p.rotation.y = side * 0.04;
+      array.add(p);
+      p.add(new THREE.Mesh(panelGeo, panelMats));
+      for (const z of [-0.364, 0.364]) {
+        const rim = new THREE.Mesh(rimXGeo, trussMat);
+        rim.position.z = z;
+        p.add(rim);
+      }
+      for (const x of [-0.315, 0.315]) {
+        const rim = new THREE.Mesh(rimZGeo, trussMat);
+        rim.position.x = x;
+        p.add(rim);
+      }
+      const bracket = new THREE.Mesh(bracketGeo, hullDark);
+      bracket.position.y = -0.022;
+      p.add(bracket);
     }
-    const radiator = add(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.018, 0.5), radiatorMat), side * 0.48, -0.34, -0.55);
-    radiator.rotation.z = side * 0.18;
+
+    // Luci di navigazione (rossa a sinistra, verde a destra) + strobo
+    const navColor = side < 0 ? 0xff3344 : 0x33ff88;
+    const nav = new THREE.Mesh(
+      new THREE.SphereGeometry(0.03, 12, 8),
+      new THREE.MeshBasicMaterial({ color: navColor, toneMapped: false }),
+    );
+    nav.position.set(side * 2.72, -0.03, 0);
+    array.add(nav);
+    nav.add(glowSprite(navColor, 0.32, 0.8));
+    const strobe = glowSprite(0xffffff, 0.5);
+    strobe.position.set(side * 2.72, 0.02, 0);
+    array.add(strobe);
+    blinker(strobe, 1.4, side < 0 ? 0 : 0.5);
   }
 
-  // Antenna, sensori e luci di navigazione
-  const mast = add(new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.62, 8), hullDark), 0, 0.48, 0.25);
-  const dish = add(new THREE.Mesh(new THREE.SphereGeometry(0.28, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2.6), hull), 0, 0.82, 0.25);
-  dish.rotation.x = Math.PI;
-  dish.scale.z = 0.45;
-  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff3344 });
-  const beacon = add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), beaconMat), 0, 0.82, 0.25);
-  for (const [x, color] of [[-1.95, 0xff3344], [1.95, 0x33ff88]]) {
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), new THREE.MeshBasicMaterial({ color })), x, 0.08, -0.72);
-  }
-  for (let i = 0; i < 10; i++) {
-    const z = -0.55 + i * 0.13;
-    for (const side of [-1, 1]) {
-      add(new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.035, 0.07), new THREE.MeshBasicMaterial({ color: 0xbfefff })), side * 0.245, 0.08, z);
-    }
-  }
-
-  // Motori e fiamme
-  const flames = [];
-  const flameMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.76, blending: THREE.AdditiveBlending, depthWrite: false });
+  /* ---------------------- Radiatori ---------------------- */
+  const radPanelGeo = new THREE.BoxGeometry(0.72, 0.014, 0.5);
+  const pipeGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.74, 10);
+  const armGeo = new THREE.CylinderGeometry(0.014, 0.014, 1, 8);
   for (const side of [-1, 1]) {
-    const engine = add(new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 0.52, 20), accent), side * 0.3, -0.03, -1.08);
-    engine.rotation.x = Math.PI / 2;
-    const flame = add(new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.95, 20), flameMat), side * 0.3, -0.03, -1.72);
-    flame.rotation.x = -Math.PI / 2;
-    flames.push(flame);
+    const rad = new THREE.Group();
+    rad.position.set(side * 0.48, -0.34, -0.55);
+    rad.rotation.z = side * 0.18;
+    exterior.add(rad);
+    rad.add(new THREE.Mesh(radPanelGeo, radiatorMat));
+    for (const z of [-0.255, 0.255]) {
+      const pipe = new THREE.Mesh(pipeGeo, trussMat);
+      pipe.rotation.z = Math.PI / 2;
+      pipe.position.z = z;
+      rad.add(pipe);
+    }
+    for (const z of [-0.7, -0.4]) {
+      exterior.add(placeBetween(new THREE.Mesh(armGeo, trussMat), v(side * 0.16, -0.22, z), v(side * 0.13, -0.41, z)));
+    }
   }
-  const engineLight = new THREE.PointLight(0x66ccff, 2.4, 4.2);
+
+  /* ---------------------- Antenna e beacon ---------------------- */
+  exterior.add(placeBetween(
+    new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 1, 10), trussMat),
+    v(0, 0.22, 0.25), v(0, 0.74, 0.25),
+  ));
+  const mastCollar = add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.04, 20), hullDark), 0, 0.25, 0.25);
+  mastCollar.castShadow = true;
+  add(new THREE.Mesh(roundedBoxGeometry(0.07, 0.04, 0.07, 0.01), hullDark), 0, 0.735, 0.25); // gimbal
+
+  // Parabola
+  const dishPts = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    dishPts.push(new THREE.Vector2(Math.max(0.27 * t, 0.0001), 0.075 * t * t));
+  }
+  add(new THREE.Mesh(new THREE.LatheGeometry(dishPts, 48), dishMat), 0, 0.745, 0.25);
+  const dishRim = add(new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.006, 6, 64), trussMat), 0, 0.82, 0.25);
+  dishRim.rotation.x = Math.PI / 2;
+  for (let k = 0; k < 3; k++) { // tripode dell'illuminatore
+    const a = (k / 3) * TAU;
+    exterior.add(placeBetween(
+      new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 1, 6), trussMat),
+      v(Math.cos(a) * 0.26, 0.815, 0.25 + Math.sin(a) * 0.26), v(0, 0.8, 0.25),
+    ));
+  }
+  const feed = add(new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.05, 16), hullDark), 0, 0.79, 0.25);
+  feed.rotation.x = Math.PI;
+
+  // Beacon (interfaccia invariata: Mesh + MeshBasicMaterial rosso)
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff3344 });
+  const beacon = add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), beaconMat), 0, 0.82, 0.25);
+  beacon.name = 'Beacon';
+  const beaconHalo = glowSprite(0xff3344, 0.35, 0.9);
+  beacon.add(beaconHalo); // segue automaticamente scala e visibilità
+  if (beaconHalo.material) {
+    beaconHalo.onBeforeRender = () => {
+      const m = beacon.material;
+      if (!m) return;
+      if (m.color) beaconHalo.material.color.copy(m.color);
+      beaconHalo.material.opacity = 0.9 * (m.transparent ? m.opacity : 1);
+    };
+  }
+
+  /* ---------------------- RCS (propulsori di assetto) ---------------------- */
+  const rcsBodyGeo = roundedBoxGeometry(0.06, 0.035, 0.06, 0.008);
+  const rcsNozGeo = new THREE.CylinderGeometry(0.012, 0.006, 0.026, 10);
+  const RCS_DIRS = [
+    [0.04, 0, 0, 0, -Math.PI / 2],
+    [-0.04, 0, 0, 0, Math.PI / 2],
+    [0, 0, 0.04, Math.PI / 2, 0],
+    [0, 0, -0.04, -Math.PI / 2, 0],
+  ];
+  for (const z of [0.12, -0.9]) {
+    for (let k = 0; k < 4; k++) {
+      const a = Math.PI / 4 + (k * Math.PI) / 2;
+      const rr = hullRadius(z) + 0.01;
+      const quad = new THREE.Group();
+      quad.position.set(Math.cos(a) * rr, Math.sin(a) * rr, z);
+      quad.rotation.z = a - Math.PI / 2; // +Y locale = radiale verso l'esterno
+      exterior.add(quad);
+      quad.add(new THREE.Mesh(rcsBodyGeo, hullDark));
+      for (const [x, y, zz, rx, rz] of RCS_DIRS) {
+        const n = new THREE.Mesh(rcsNozGeo, nozzleMat);
+        n.position.set(x, y, zz);
+        n.rotation.set(rx, 0, rz);
+        quad.add(n);
+      }
+    }
+  }
+
+  /* ---------------------- Motori e fiamme ---------------------- */
+  const flames = [];
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.38,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const BASE_FLAME_OPACITY = flameMat.opacity;
+  const flameGeo = flameGeometry(0.14, 0.95, -0.475, 0.85); // stesso ingombro del vecchio ConeGeometry
+  const coreGeo = flameGeometry(0.07, 0.55, -0.475, 1.25);
+
+  const nacelleGeo = latheZ([
+    [0.0, -1.13], [0.13, -1.13], [0.148, -1.09], [0.155, -1.0],
+    [0.15, -0.9], [0.125, -0.84], [0.07, -0.805], [0.0, -0.8],
+  ], 40);
+  const bellGeo = latheZ([
+    [0.17, -1.36], [0.152, -1.31], [0.128, -1.25], [0.1, -1.18], [0.08, -1.13], [0.074, -1.1],
+  ], 40);
+  const throatMat = new THREE.MeshBasicMaterial({ color: 0xbfefff, toneMapped: false });
+  const actuatorGeo = new THREE.CylinderGeometry(0.008, 0.008, 1, 8);
+
+  const engineLight = new THREE.PointLight(0x66ccff, 0.65, 1.1);
   engineLight.position.set(0, 0, -1.45);
   exterior.add(engineLight);
+
+  // Piastra di spinta posteriore
+  const thrustPlate = add(new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.05, 32), hullDark), 0, 0, -1.04);
+  thrustPlate.rotation.x = Math.PI / 2;
+
+  for (const side of [-1, 1]) {
+    const x = side * 0.3;
+    const y = -0.03;
+
+    add(new THREE.Mesh(nacelleGeo, hull), x, y, 0);
+    add(new THREE.Mesh(new THREE.TorusGeometry(0.153, 0.012, 8, 48), accent), x, y, -0.97);
+    add(new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.008, 8, 48), accent), x, y, -1.06);
+    add(new THREE.Mesh(bellGeo, nozzleMat), x, y, 0);
+    add(new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.01, 8, 48), hullDark), x, y, -1.36);
+    const throat = add(new THREE.Mesh(new THREE.CircleGeometry(0.076, 32), throatMat), x, y, -1.102);
+    throat.rotation.y = Math.PI; // rivolto all'indietro
+
+    // Attuatori del gimbal
+    for (const dy of [-0.07, 0.07]) {
+      exterior.add(placeBetween(
+        new THREE.Mesh(actuatorGeo, trussMat),
+        v(x - side * 0.13, y + dy, -1.06), v(x - side * 0.1, y + dy * 0.9, -1.2),
+      ));
+    }
+
+    // Fiamma (stessa posizione/rotazione dell'originale)
+    const flame = add(new THREE.Mesh(flameGeo, flameMat), x, y, -1.72);
+    flame.rotation.x = -Math.PI / 2;
+    flame.name = 'EngineFlame';
+    flame.renderOrder = 3;
+    flames.push(flame);
+
+    // Nucleo caldo e "shock diamonds": figli della fiamma, seguono scala/visibilità
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xe6f9ff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.renderOrder = 4;
+    core.raycast = () => {};
+    flame.add(core);
+
+    const diamonds = [[-0.3, 0.13], [-0.12, 0.1], [0.05, 0.07]].map(([yy, s]) => {
+      const d = glowSprite(0xcff4ff, s, 0.5);
+      d.position.y = yy;
+      flame.add(d);
+      return d;
+    });
+
+    core.onBeforeRender = () => {
+      const k = (flame.material?.opacity ?? BASE_FLAME_OPACITY) / BASE_FLAME_OPACITY;
+      coreMat.opacity = Math.min(1, 0.85 * k);
+      for (const d of diamonds) if (d.material) d.material.opacity = Math.min(1, 0.5 * k);
+    };
+
+    // Bagliore all'uscita dell'ugello + intensità della luce motore
+    const exhaustGlow = glowSprite(0x7dd3fc, 0.55, 0.6);
+    exhaustGlow.position.set(x, y, -1.38);
+    exterior.add(exhaustGlow);
+    if (exhaustGlow.material) {
+      exhaustGlow.onBeforeRender = () => {
+        const k = flame.visible
+          ? (flame.material?.opacity ?? BASE_FLAME_OPACITY) / BASE_FLAME_OPACITY
+          : 0;
+        exhaustGlow.material.opacity = Math.min(1, 0.6 * k);
+        exhaustGlow.scale.setScalar(0.55 * (0.6 + 0.4 * flame.scale.y));
+        engineLight.intensity = 0.65 * k;
+      };
+    }
+  }
+
+  // Strobo di coda e ventrale
+  const tailStrobe = glowSprite(0xffffff, 0.45);
+  tailStrobe.position.set(0, 0, -1.08);
+  exterior.add(tailStrobe);
+  blinker(tailStrobe, 1.4, 0.25);
+  const bellyStrobe = glowSprite(0xff5566, 0.35);
+  bellyStrobe.position.set(0, -0.29, -0.3);
+  exterior.add(bellyStrobe);
+  blinker(bellyStrobe, 2.2, 0.6, 0.12);
+
+  /* ---------------------- Chiusura ---------------------- */
+  enableShadows(exterior);
 
   const cockpit = createCockpit();
   cockpit.visible = false;
@@ -106,71 +1000,168 @@ export function createShip() {
   return ship;
 }
 
+/* =============================================================================
+ *  CABINA DI PILOTAGGIO
+ *  Posizioni e orientamenti degli elementi principali identici all'originale.
+ * ============================================================================= */
+
 function createCockpit() {
+  const T = getTextures();
   const cockpit = new THREE.Group();
   cockpit.name = 'CockpitInterior';
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.65, roughness: 0.38 });
-  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.45, roughness: 0.42 });
-  const screenMats = [0x0ea5e9, 0x22c55e, 0xf59e0b].map(color =>
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.82 }),
-  );
 
-  const add = (mesh, x, y, z, rx = 0, ry = 0, rz = 0) => {
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.65, roughness: 0.38 });
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.45, roughness: 0.5 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.7, roughness: 0.3 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xff7a2f, roughness: 0.35, emissive: 0x2a0c00 });
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x0b0f17, metalness: 0.1, roughness: 0.85 });
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x5eead4, toneMapped: false });
+
+  const fallback = [0x0ea5e9, 0x22c55e, 0xf59e0b];
+  const screenMats = fallback.map((color, i) => {
+    const map = T.screens?.[i] ?? null;
+    return new THREE.MeshBasicMaterial({
+      map,
+      color: map ? 0xffffff : color,
+      transparent: true,
+      opacity: map ? 0.97 : 0.42,
+      toneMapped: false,
+    });
+  });
+
+  const add = (mesh, x, y, z, rx = 0, ry = 0, rz = 0, parent = cockpit) => {
     mesh.position.set(x, y, z);
     mesh.rotation.set(rx, ry, rz);
-    cockpit.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
 
-  // Cruscotto principale e console laterali, davanti alla camera di cabina
-  add(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 0.16), panelMat), 0, -0.48, 1.05, -0.28);
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.9), panelMat), -0.82, -0.48, 0.58, 0, 0.22);
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.9), panelMat), 0.82, -0.48, 0.58, 0, -0.22);
+  // Schermo leggibile da entrambi i lati, con cornice opzionale
+  const screen = (w, h, mat, bezel = true) => {
+    const g = new THREE.Group();
+    const geo = new THREE.PlaneGeometry(w, h);
+    const off = bezel ? 0.0062 : 0.0005;
+    if (bezel) g.add(new THREE.Mesh(roundedBoxGeometry(w + 0.03, h + 0.03, 0.012, 0.006), trimMat));
+    const front = new THREE.Mesh(geo, mat);
+    front.position.z = off;
+    g.add(front);
+    const back = new THREE.Mesh(geo, mat);
+    back.position.z = -off;
+    back.rotation.y = Math.PI;
+    g.add(back);
+    return g;
+  };
 
-  // Schermi
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.27), screenMats[0]), -0.43, -0.38, 1.145, -0.28);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.3), screenMats[1]), 0.08, -0.36, 1.15, -0.28);
-  add(new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.24), screenMats[2]), 0.55, -0.4, 1.14, -0.28);
-
-  // Pulsanti e indicatori
-  for (let i = 0; i < 18; i++) {
-    const color = [0x38bdf8, 0x4ade80, 0xfbbf24, 0xf87171][i % 4];
-    add(
-      new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 12), new THREE.MeshBasicMaterial({ color })),
-      -0.62 + (i % 9) * 0.14,
-      -0.62 + Math.floor(i / 9) * 0.09,
-      1.13,
-      Math.PI / 2 - 0.28,
-    );
+  // Cruscotto principale
+  const dash = add(new THREE.Mesh(roundedBoxGeometry(1.55, 0.42, 0.16, 0.035), panelMat), 0, -0.48, 1.05, -0.28);
+  const lip = new THREE.Mesh(roundedBoxGeometry(1.6, 0.035, 0.22, 0.012), trimMat);
+  lip.position.y = 0.215;
+  dash.add(lip);
+  for (const z of [-0.112, 0.112]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.006, 0.006), ledMat);
+    strip.position.set(0, 0.2, z);
+    dash.add(strip);
   }
 
-  // Montanti del finestrino e arco superiore
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.35, 0.09), frameMat), -0.82, 0.18, 1.02, 0, 0, -0.18);
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.35, 0.09), frameMat), 0.82, 0.18, 1.02, 0, 0, 0.18);
-  add(new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.05, 0.07), frameMat), 0, 0.42, 1.08);
-  add(new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.1, 0.1), frameMat), 0, 0.82, 1.0);
-  add(new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.08, 0.08), frameMat), 0, -0.72, 1.02);
+  // Schermi principali
+  add(screen(0.48, 0.27, screenMats[0]), -0.43, -0.38, 1.145, -0.28);
+  add(screen(0.52, 0.3, screenMats[1]), 0.08, -0.36, 1.15, -0.28);
+  add(screen(0.34, 0.24, screenMats[2]), 0.55, -0.4, 1.14, -0.28);
 
-  // Cloche e leve
+  // Pulsanti con ghiera (istanziati)
+  const btnColors = [0x38bdf8, 0x4ade80, 0xfbbf24, 0xf87171];
+  const placeBtn = (i, d) => {
+    d.position.set(-0.62 + (i % 9) * 0.14, -0.62 + Math.floor(i / 9) * 0.09, 1.13);
+    d.rotation.x = Math.PI / 2 - 0.28;
+  };
+  cockpit.add(makeInstanced(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 20), trimMat, 18, placeBtn));
+  cockpit.add(makeInstanced(
+    new THREE.CylinderGeometry(0.018, 0.016, 0.014, 20),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+    18,
+    (i, d) => {
+      placeBtn(i, d);
+      return btnColors[i % 4];
+    },
+  ));
+
+  // Console laterali con schermo e interruttori
+  const toggleBase = new THREE.BoxGeometry(0.032, 0.012, 0.032);
+  const toggleLever = new THREE.CylinderGeometry(0.004, 0.004, 0.035, 8);
   for (const side of [-1, 1]) {
-    const stick = add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.42, 12), frameMat), side * 0.48, -0.55, 0.72, -0.35, 0, side * 0.12);
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 12), new THREE.MeshStandardMaterial({ color: 0xff7a2f, roughness: 0.35 })), side * 0.51, -0.36, 0.79);
+    const con = add(new THREE.Mesh(roundedBoxGeometry(0.42, 0.28, 0.9, 0.03), panelMat), side * 0.82, -0.48, 0.58, 0, -side * 0.22);
+    add(screen(0.26, 0.16, screenMats[side < 0 ? 0 : 2]), 0, 0.147, 0.18, -Math.PI / 2, 0, 0, con);
+    for (let k = 0; k < 8; k++) {
+      const tx = -0.12 + (k % 4) * 0.08;
+      const tz = -0.12 - Math.floor(k / 4) * 0.12;
+      add(new THREE.Mesh(toggleBase, trimMat), tx, 0.146, tz, 0, 0, 0, con);
+      add(new THREE.Mesh(toggleLever, k % 3 ? trimMat : accentMat), tx, 0.165, tz, k % 2 ? 0.35 : -0.35, 0, 0, con);
+    }
   }
 
+  // Montanti del finestrino e archi
+  add(new THREE.Mesh(roundedBoxGeometry(0.09, 1.35, 0.09, 0.02), frameMat), -0.82, 0.18, 1.02, 0, 0, -0.18);
+  add(new THREE.Mesh(roundedBoxGeometry(0.09, 1.35, 0.09, 0.02), frameMat), 0.82, 0.18, 1.02, 0, 0, 0.18);
+  add(new THREE.Mesh(roundedBoxGeometry(0.07, 1.05, 0.07, 0.015), frameMat), 0, 0.42, 1.08);
+  const arch = add(new THREE.Mesh(roundedBoxGeometry(1.78, 0.1, 0.1, 0.02), frameMat), 0, 0.82, 1.0);
+  add(new THREE.Mesh(roundedBoxGeometry(1.72, 0.08, 0.08, 0.02), frameMat), 0, -0.72, 1.02);
+  const archLed = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.008, 0.008), ledMat);
+  archLed.position.y = -0.054;
+  arch.add(archLed);
+
+  // HUD olografici (uno per pilota, ai lati del montante centrale)
+  if (T.hud) {
+    const hudMat = new THREE.MeshBasicMaterial({
+      map: T.hud,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    for (const x of [-0.42, 0.42]) add(screen(0.5, 0.31, hudMat, false), x, 0.24, 1.0);
+  }
+
+  // Cloche
+  for (const side of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 0.07, 20), gripMat), side * 0.46, -0.76, 0.66);
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 0.42, 12), frameMat), side * 0.48, -0.55, 0.72, -0.35, 0, side * 0.12);
+    const grip = add(new THREE.Mesh(new THREE.CapsuleGeometry(0.042, 0.08, 6, 16), gripMat), side * 0.51, -0.36, 0.79, -0.35, 0, side * 0.12);
+    add(new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), accentMat), 0, 0.075, 0, 0, 0, 0, grip); // pulsante superiore
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.03, 0.02), accentMat), 0, 0.01, 0.045, 0, 0, 0, grip); // grilletto
+  }
+
+  // Piedistallo centrale con manette
+  const ped = add(new THREE.Mesh(roundedBoxGeometry(0.26, 0.22, 0.46, 0.03), panelMat), 0, -0.66, 0.68);
+  for (const s of [-1, 1]) {
+    add(new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 8), trimMat), s * 0.05, 0.16, 0, 0.4, 0, 0, ped);
+    add(new THREE.Mesh(roundedBoxGeometry(0.05, 0.025, 0.03, 0.008), accentMat), s * 0.05, 0.228, 0.028, 0, 0, 0, ped);
+  }
+
+  // Luci
   const cockpitLight = new THREE.PointLight(0x9be7ff, 1.1, 3);
   cockpitLight.position.set(0, 0.45, 0.45);
   cockpit.add(cockpitLight);
+  const dashLight = new THREE.PointLight(0xffb86b, 0.35, 1.6);
+  dashLight.position.set(0, -0.25, 0.85);
+  cockpit.add(dashLight);
+
   return cockpit;
 }
+
+/* =============================================================================
+ *  TRAIETTORIA (invariata)
+ * ============================================================================= */
 
 export function createTrajectoryLine(points) {
   const geometry = new THREE.BufferGeometry().setFromPoints(points);
   const material = new THREE.LineBasicMaterial({
     color: 0xffb86b,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.42,
   });
   const line = new THREE.Line(geometry, material);
   line.name = 'MissionTrajectory';
   return line;
 }
+  

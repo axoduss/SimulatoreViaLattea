@@ -114,10 +114,18 @@ export const escapeEarthGame = {
       events:generateEvents(context), eventIndex:0, currentEvent:null, skill:null,
       log:[`Destinazione assegnata: ${destination.name}.`],
       message:`Destinazione casuale: ${destination.name}. Scegli la rotta o chiedi una nuova destinazione.`,
-      ship:null, trajectory:null, curve:null,
+      ship:null, trajectory:null, curve:null, prevShipPosition:null, lastCameraInteraction:0, cameraInteracting:false,
     };
   },
-  start(context,state){ context.ui.show(state); context.ui.render(state); },
+  start(context,state){
+    if(!context.__shipCameraListeners){
+      context.__shipCameraListeners=true;
+      context.controls.addEventListener('start',()=>{ if(context.__activeShipState){ context.__activeShipState.cameraInteracting=true; context.__activeShipState.lastCameraInteraction=performance.now(); }});
+      context.controls.addEventListener('end',()=>{ if(context.__activeShipState){ context.__activeShipState.cameraInteracting=false; context.__activeShipState.lastCameraInteraction=performance.now(); }});
+    }
+    context.__activeShipState=state;
+    context.ui.show(state); context.ui.render(state);
+  },
   handleAction(context,state,action){
     if(action.type==='reroll-destination' && state.phase==='planning'){
       state.destination=pickDestination(context,state.destination.name);
@@ -133,7 +141,10 @@ export const escapeEarthGame = {
     if(action.type==='launch' && state.phase==='planning') launch(context,state);
     if(action.type==='camera'){
       state.cameraMode=action.mode;
-      context.controls.enabled=action.mode==='map';
+      state.cameraInitialized=false;
+      context.controls.enabled=action.mode!=='cockpit';
+      context.controls.minDistance=action.mode==='chase'?0.08:0.005;
+      context.controls.maxDistance=action.mode==='chase'?1.2:2000;
       if(action.mode==='map'){ context.camera.position.set(0,18,24); context.controls.target.set(0,0,0); }
     }
     if(action.type==='event-choice' && state.phase==='event') resolveEvent(context,state,action.choice);
@@ -160,7 +171,7 @@ export const escapeEarthGame = {
     updateCamera(context,state,deltaSeconds);
     context.ui.render(state);
   },
-  dispose(context,state){ cleanup(context,state); context.controls.enabled=true; context.ui.hide(); },
+  dispose(context,state){ context.__activeShipState=null; cleanup(context,state); context.controls.enabled=true; context.ui.hide(); },
 };
 
 function applyRoute(state,routeId){
@@ -179,8 +190,10 @@ function launch(context,state){
   state.phase='travel'; state.launchDay=context.clock.nowDays();
   state.message=`Lancio riuscito. Rotta verso ${state.destination.name}: ${state.durationDays} giorni simulati, ${state.events.length} eventi possibili nel piano di volo.`;
   addLog(state,`Partenza per ${state.destination.name}.`);
-  context.controls.enabled=false; context.clock.setSpeed(1); context.clock.resume();
+  context.controls.enabled=true; context.controls.minDistance=0.08; context.controls.maxDistance=1.2; context.clock.setSpeed(1); context.clock.resume();
+  state.cameraInitialized=false;
   positionShip(context,state);
+  updateCamera(context,state,1);
 }
 function resolveEvent(context,state,choiceId){
   const selected=state.currentEvent.choices.find(c=>c.id===choiceId);
@@ -310,7 +323,11 @@ function positionShip(context,state){
   state.ship.position.copy(position);
   if(ahead.distanceToSquared(position)>0.000001) state.ship.lookAt(ahead);
   const distance=context.camera.position.distanceTo(position);
-  const scale=THREE.MathUtils.clamp(distance*0.045,0.045,0.5);
+  // Scala stabile nelle viste ravvicinate: derivarla dalla distanza camera
+  // crea un feedback positivo (camera lontana -> nave enorme -> camera ancora più lontana).
+  const scale=state.cameraMode==='map'
+    ? THREE.MathUtils.clamp(distance*0.012,0.032,0.12)
+    : 0.032;
   state.ship.scale.setScalar(scale);
   const {flames,habitatRing,beacon,exterior,cockpit}=state.ship.userData;
   habitatRing.rotation.z += 0.004;
@@ -329,18 +346,36 @@ function updateCamera(context,state,deltaSeconds=1/60){
   const side=new THREE.Vector3(1,0,0).applyQuaternion(state.ship.quaternion);
   const scale=state.ship.scale.x;
   if(state.cameraMode==='cockpit'){
-    const vibration=Math.sin(performance.now()*0.035)*0.006*scale;
-    const eye=shipPosition.clone().addScaledVector(up,(0.18+vibration)*scale);
+    context.controls.enabled=false;
+    const vibration=Math.sin(performance.now()*0.035)*0.00025;
+    const eye=shipPosition.clone().addScaledVector(up,0.006+vibration);
     context.camera.position.copy(eye);
     context.camera.lookAt(eye.clone().add(forward).addScaledVector(up,-0.03));
     return;
   }
-  const shotTime=performance.now()/1000;
-  const sideDrift=1.5+Math.sin(shotTime*0.16)*0.85;
-  const heightDrift=2.0+Math.cos(shotTime*0.11)*0.45;
-  const desired=shipPosition.clone().addScaledVector(forward,-6.2*scale).addScaledVector(up,heightDrift*scale).addScaledVector(side,sideDrift*scale);
-  context.camera.position.lerp(desired,1-Math.exp(-Math.min(deltaSeconds,0.1)*2.2));
-  context.camera.lookAt(shipPosition.clone().addScaledVector(forward,3.2*scale).addScaledVector(up,0.18*scale));
+  // Vista esterna orbitale: la nave resta il target, l'utente può girarle intorno
+  // e zoomare. Dopo alcuni secondi senza input, riprende una lenta orbita cinematografica.
+  if(!state.cameraInitialized){
+    const initial=shipPosition.clone().addScaledVector(forward,-0.34).addScaledVector(up,0.11).addScaledVector(side,0.14);
+    context.camera.position.copy(initial);
+    state.cameraInitialized=true;
+    state.prevShipPosition=shipPosition.clone();
+  } else if(state.prevShipPosition){
+    const shipDelta=shipPosition.clone().sub(state.prevShipPosition);
+    context.camera.position.add(shipDelta);
+    state.prevShipPosition.copy(shipPosition);
+  }
+  context.controls.target.copy(shipPosition);
+  const idleMs=performance.now()-(state.lastCameraInteraction||0);
+  if(!state.cameraInteracting && idleMs>3500){
+    const offset=context.camera.position.clone().sub(shipPosition);
+    const angle=Math.min(deltaSeconds,0.1)*0.07; // orbita lenta, circa 90 secondi per giro
+    offset.applyAxisAngle(new THREE.Vector3(0,1,0),angle);
+    context.camera.position.copy(shipPosition).add(offset);
+  }
+  context.controls.enabled=true;
+  context.controls.update();
+  context.camera.lookAt(shipPosition.clone().addScaledVector(forward,0.025));
 }
 function cleanup(context,state){
   if(state.ship) context.scene.remove(state.ship);
