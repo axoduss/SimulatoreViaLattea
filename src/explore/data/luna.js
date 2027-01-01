@@ -16,13 +16,15 @@ export const luna = {
   physics: {
     radiusKm: 1737.4,          // raggio medio equatoriale — NASA Moon Fact Sheet
     massKg: 7.342e22,          // NASA Moon Fact Sheet
+    densityGcm3: 3.344,        // g/cm³ — NASA Moon Fact Sheet
     gravity: 1.62,             // m/s², ~1/6 della gravità terrestre
     tempMin: -173,             // °C, notte al polo/equatore
     tempMax: 127,              // °C, giorno equatoriale
     distanceKm: 384400,        // semiasse medio
     orbitalPeriodDays: 27.322, // periodo siderale
     rotationPeriodDays: 27.322,// rotazione sincrona
-    escapeVelocity: 2.38,      // km/s
+    orbitInclinationDeg: 5.145,// rispetto all'eclittica — NASA Moon Fact Sheet
+    escapeVel: 2.38,           // km/s
     dayLengthHours: 708.7      // giorno lunare medio (~29,5 giorni terrestri)
   },
 
@@ -77,7 +79,7 @@ export const luna = {
       source: 'https://nssdc.gsfc.nasa.gov/nmc/spacecraft/display.action?id=1966-006A' },
     { id: 'apollo11', year: 1969, lat: 0.674, lon: 23.473, status: 'past',
       name: 'Apollo 11 (USA)',
-      note: { it: 'Mare Tranquillitatis: primi passi umani su un altro corpo celeste (Armstrong, Aldrin).', en: 'Mare Tranquillitatis: first human footsteps on another world (Armstrong, Aldrin).' },
+      note: { it: 'Mare Tranquillitatis: primi passi umani su un altro corpo celeste. Armstrong e Aldrin passarono 21 ore e 36 minuti sulla superficie, raccolsero 21,5 kg di campioni e lasciaronò un riflettore laser e una targa commemorativa; Michael Collins rimase in orbita sul modulo di comando Columbia.', en: 'Mare Tranquillitatis: first human footsteps on another world. Armstrong and Aldrin spent 21 hours 36 minutes on the surface, collected 21.5 kg of samples, and left a laser retroreflector and a commemorative plaque; Michael Collins stayed in orbit aboard Columbia.' },
       source: 'https://www.nasa.gov/history/apollo/apollo-11/' },
     { id: 'apollo12', year: 1969, lat: -3.01, lon: -23.42, status: 'past',
       name: 'Apollo 12 (USA)',
@@ -97,7 +99,7 @@ export const luna = {
       source: 'https://www.nasa.gov/history/apollo/apollo-16/' },
     { id: 'apollo17', year: 1972, lat: 20.19, lon: 30.77,  status: 'past',
       name: 'Apollo 17 (USA)',
-      note: { it: 'Taurus-Littrow: ultima missione con equipaggio; Schmidt e Cernan, 22 ore di EVA.', en: 'Taurus-Littrow: last crewed mission; Schmitt and Cernan, 22 hours of EVA.' },
+      note: { it: 'Taurus-Littrow: ultima missione con equipaggio. Schmitt e Cernan percorsero circa 30 km con il rover, passarono oltre 22 ore fuori dal modulo e raccolsero 110,5 kg di campioni, il carico più ricco del programma Apollo.', en: 'Taurus-Littrow: last crewed mission. Schmitt and Cernan drove about 30 km with the rover, spent over 22 hours on EVA and collected 110.5 kg of samples, the richest haul of the Apollo program.' },
       source: 'https://www.nasa.gov/history/apollo/apollo-17/' },
     { id: 'luna16', year: 1970, lat: -0.68, lon: 56.30, status: 'past',
       name: 'Luna 16 (URSS)',
@@ -137,7 +139,7 @@ export const luna = {
       source: 'https://global.jaxa.jp/projects/sas/slim/' },
     { id: 'artemis', year: 2027, lat: -85, lon: 0, status: 'future',
       name: 'Artemis III (USA, NASA)',
-      note: { it: 'Programmata: ritorno degli astronauti vicino al polo sud lunare, prima donna sulla Luna.', en: 'Planned: astronauts return near the lunar south pole, first woman on the Moon.' },
+      note: { it: 'Programmata: ritorno degli astronauti vicino al polo sud lunare, con la prima donna sulla Luna. L’area scelta contiene ghiaccio d’acqua nei crateri in ombra permanente, la risorsa chiave per una presenza sostenuta.', en: 'Planned: astronauts return near the lunar south pole, with the first woman on the Moon. The target area holds water ice in permanently shadowed craters, the key resource for a sustained presence.' },
       source: 'https://www.nasa.gov/artemis/' },
     { id: 'artemisbase', year: 2030, lat: -88, lon: 45, status: 'future',
       name: 'Artemis Base Camp (futuro)',
@@ -148,35 +150,35 @@ export const luna = {
   atlas: [
     { id: 'tycho', lat: -43.31, lon: -11.36, kind: 'crater',
       name: { it: 'Cratere Tycho', en: 'Tycho crater' },
-      desc: { it: '85 km di diametro, giovane (108 milioni di anni): i suoi raggi chiari si estendono per oltre 1.500 km ed erano visibili ad Apollo 17.', en: '85 km wide and young (108 million years): its bright rays stretch over 1,500 km and were visible from Apollo 17.' },
+      desc: { it: '85 km di diametro e solo circa 108 milioni di anni: uno dei crateri più giovani e brillanti della Luna. I suoi raggi chiari di materiale espulso si estendono per oltre 1.500 km, superando in lunghezza il raggio lunare stesso, ed erano perfettamente visibili agli astronauti di Apollo 17. Al centro culmina un picco roccioso di circa 2 km, formatosi dal rimbalzo del suolo durante l’impatto. Le foto del ranger 7, che vi si schiantò nel 1964, inaugurarono la fotografia lunare ravvicinata.', en: '85 km across and only about 108 million years old: one of the youngest and brightest craters on the Moon. Its bright rays of ejecta stretch over 1,500 km — longer than the lunar radius itself — and were plainly visible to the Apollo 17 astronauts. At its center rises a ~2 km central peak, rebounded from the floor during the impact. Ranger 7 crashed here in 1964, opening the era of close-up lunar photography.' },
       source: 'https://science.nasa.gov/moon/tycho-crater/' },
     { id: 'copernicus', lat: 9.62, lon: -20.08, kind: 'crater',
       name: { it: 'Cratere Copernico', en: 'Copernicus crater' },
-      desc: { it: '93 km di diametro con pareti terrazzate: chiamato \u201cil monumento\u201d per la sua battuta di 3,8 km.', en: '93 km wide with terraced walls; nicknamed \u201cthe monument\u201d for its 3.8 km deep floor.' },
+      desc: { it: '93 km di diametro con pareti terrazzate profonde fino a 3,8 km: per questo è soprannominato “il monumento”. Situato proprio all’equatore, è considerato il cratere più riconoscibile della Luna. Osservato da Galileo nel 1610, fu mappato in dettaglio dall’osservatorio di Varsavia nel 1647. I rimbalzi di luce e ombra al tramonto lunare lo rendono uno spettacolo anche con un piccolo telescopio.', en: '93 km across with terraced walls plunging up to 3.8 km deep, hence the nickname “the monument”. Sitting almost exactly on the equator, it is often called the Moon’s most recognizable crater. Observed by Galileo in 1610 and carefully mapped by Johannes Hevelius in 1647, its play of light and shadow at lunar sunset makes it a spectacle even in a small telescope.' },
       source: 'https://science.nasa.gov/moon/copernicus-crater/' },
     { id: 'tranquillitatis', lat: 8.5, lon: 31.4, kind: 'mare',
       name: { it: 'Mare Tranquillitatis', en: 'Sea of Tranquility' },
-      desc: { it: 'Il \u201cmare\u201d dell\u2019allunaggio di Apollo 11: una pianura di basalto solidificato grande quanto il Mar Rosso.', en: 'Apollo 11\u2019s landing sea: a plain of solidified basalt about the size of the Red Sea.' },
+      desc: { it: 'Il “mare” dell’allunaggio di Apollo 11, una pianura di basalto solidificato grande circa quanto il Mar Rosso (circa 873 km di diametro). Il suolo qui è unico: una crosta sottile ricoperta di polvere grigia e boulders, scelta proprio perché piana e prevedibile. La spirale dell’allunaggio fu visibile a occhio nudo dalla Terra: Eagle si pose a circa 20 secondi di carburante dal limite. Le onde radio riflettute dai riflettori laser lasciati da Armstrong e Aldrin misurano ancora oggi la distanza Terra–Luna con precisione millimetrica.', en: 'Apollo 11’s landing sea, a plain of solidified basalt roughly the size of the Red Sea (about 873 km across). Its ground is unusual: a thin crust of gray dust and boulders, chosen for being flat and predictable. Eagle touched down with roughly 20 seconds of fuel to spare — a landing watched on live TV by 600 million people. The laser retroreflectors left by Armstrong and Aldrin still measure the Earth–Moon distance to millimeter precision today.' },
       source: 'https://www.nasa.gov/history/apollo/apollo-11/' },
     { id: 'imbrium', lat: 32.8, lon: -15.6, kind: 'mare',
       name: { it: 'Mare Imbrium', en: 'Mare Imbrium' },
-      desc: { it: 'Formato da un impatto gigante ~3,9 miliardi di anni fa; 1.145 km di diametro, contiene il Montes Apenninus.', en: 'Formed by a giant impact ~3.9 billion years ago; 1,145 km across, contains the Montes Apenninus.' },
+      desc: { it: 'Formato da un impatto gigante circa 3,9 miliardi di anni fa, con 1.145 km di diametro: è il mare più grande situato interamente sul lato visibile. Lo contiene il Montes Apenninus, catena montuosa che raggiunge i 5.400 m di altezza, formata dall’onda d’urto dell’impatto. Qui sono atterrati Apollo 15 (ai piedi degli Appennini, presso Hadley Rille) e il rover sovietico Lunokhod 1, che nel 1970-71 percorse circa 10,5 km di superficie.', en: 'Formed by a giant impact ~3.9 billion years ago and 1,145 km across: the largest mare entirely on the near side. It hosts the Montes Apenninus, a mountain range up to 5,400 m high carved by the impact shockwave. Apollo 15 landed at its foot (near Hadley Rille) and the Soviet rover Lunokhod 1 drove about 10.5 km across it in 1970–71.' },
       source: 'https://science.nasa.gov/moon/mare-imbrium/' },
     { id: 'procellarum', lat: 18.4, lon: -57.4, kind: 'mare',
       name: { it: 'Oceanus Procellarum', en: 'Ocean of Storms' },
-      desc: { it: 'Il pi\u00f9 grande dei mari lunari (~4.000.000 km\u00b2): qui sono atterrati Luna 9, Luna 13, Surveyor 1/3 e Apollo 12.', en: 'The largest lunar sea (~4,000,000 km²): Luna 9, Luna 13, Surveyor 1/3 and Apollo 12 all landed here.' },
+      desc: { it: 'Il più grande dei mari lunari, circa 4.000.000 km²: una vasta regione vulcanica dove si concentrano i basalti più giovani della Luna. Qui sono atterrati Luna 9, Luna 13, i Surveyor 1 e 3 e Apollo 12, che si pose a soli 163 m dalla sonda Surveyor 3 (riportandone a Terra una telecamera). Le missioni di Chang’e 5 nel 2020 hanno prelevato qui campioni di soli 2 miliardi di anni, i più giovani mai riportati.', en: 'The largest lunar sea (~4,000,000 km²), a vast volcanic region hosting the Moon’s youngest basalts. Luna 9, Luna 13, Surveyors 1 and 3 and Apollo 12 landed here — Apollo 12 just 163 m from Surveyor 3, whose camera it brought home. Chang’e 5 returned samples from here in 2020, only 2 billion years old, the youngest ever collected.' },
       source: 'https://science.nasa.gov/moon/oceanus-procellarum/' },
     { id: 'crisium', lat: 17.0, lon: 59.1, kind: 'mare',
       name: { it: 'Mare Crisium', en: 'Mare Crisium' },
-      desc: { it: 'Mare isolato ben visibile a occhio nudo; qui ha scavato Luna 24 l\u2019ultima carota sovietica.', en: 'A detached mare easy to see with the naked eye; Luna 24 drilled its last core here.' },
+      desc: { it: 'Mare isolato ben visibile a occhio nudo, circa 556 km di diametro, situato all’estremo est del lato visibile. Qui ha scavato Luna 24 l’ultima carota sovietica (170 g di suolo profondo, nel 1976). Le missioni del programma Lunar Orbiter lo fotografarono in dettaglio negli anni Sessanta, e i suoi bordi mostrano sistemi di frane ( landslide) studiati come esempio di erosione gravitazionale senza atmosfera.', en: 'A detached mare easy to see with the naked eye, about 556 km across, at the far east of the near side. Luna 24 drilled its last core here (170 g of deep soil, 1976). Lunar Orbiter missions photographed it in detail in the 1960s; its rims show landslide systems studied as an example of erosion without atmosphere.' },
       source: 'https://science.nasa.gov/moon/mare-crisium/' },
     { id: 'southpole', lat: -89.5, lon: 0, kind: 'region',
       name: { it: 'Polo sud lunare', en: 'Lunar south pole' },
-      desc: { it: 'Regioni in ombra permanente con ghiaccio d\u2019acqua nei crateri (Shackleton, Cabeus): bersaglio di Artemis e Chandrayaan-3.', en: 'Permanently shadowed regions with water ice in craters (Shackleton, Cabeus): target of Artemis and Chandrayaan-3.' },
+      desc: { it: 'Regioni in ombra permanente dove la luce del Sole non è mai entrata per miliardi di anni: temperature inferiori a -230 °C e ghiaccio d’acqua nei crateri Shackleton e Cabeus, confermato dalla sonda LCROSS nel 2009. È il bersaglio di Artemis III e di Chandrayaan-3, il primo allunaggio in questa regione (2023). Il ghiaccio è considerato la risorsa più preziosa della Luna: potabile, e fonte di ossigeno e idrogeno per i carburanti.', en: 'Permanently shadowed regions where sunlight has never reached for billions of years: temperatures below -230 °C and water ice in the Shackleton and Cabeus craters, confirmed by the LCROSS impact in 2009. Target of Artemis III and of Chandrayaan-3, the first landing in this region (2023). The ice is considered the Moon’s most valuable resource: drinkable, and a source of oxygen and hydrogen for rocket fuel.' },
       source: 'https://science.nasa.gov/moon/water-ice/' },
     { id: 'taitus', lat: 20.19, lon: 30.77, kind: 'valley',
       name: { it: 'Valle Taurus-Littrow', en: 'Taurus-Littrow valley' },
-      desc: { it: 'Valle profonda tra due monti dove Apollo 17 ha chiuso l\u2019era delle esplorazioni umane lunari.', en: 'A deep valley between two mountains where Apollo 17 closed the era of human lunar exploration.' },
+      desc: { it: 'Valle profonda tra due monti, larga circa 7 km, dove Apollo 17 ha chiuso nel dicembre 1972 l’era delle esplorazioni umane lunari. Gli astronauti Schmitt (l’unico geologo sulla Luna) e Cernan percorsero 30 km con il rover e passarono oltre 22 ore in EVAs esterne. La vallata è ricca di basalto arancione, segno di eruzioni vulcaniche molto antiche, e il terreno si innalza di quasi 2 km sui due lati.', en: 'A deep valley between two mountains, about 7 km wide, where Apollo 17 closed the era of human lunar exploration in December 1972. Astronauts Schmitt (the only geologist on the Moon) and Cernan drove 30 km with the rover and spent over 22 hours outside. The valley is rich in orange volcanic glass, a sign of ancient eruptions, and its walls rise nearly 2 km on either side.' },
       source: 'https://www.nasa.gov/history/apollo/apollo-17/' }
   ],
 

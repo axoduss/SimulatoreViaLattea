@@ -166,7 +166,9 @@
 		.ex-side-scroll {
 			flex: 1;
 			overflow-y: auto;
+			overflow-x: hidden;
 			padding: 20px;
+			overscroll-behavior: contain;
 		}
 
 		.ex-section-title {
@@ -245,6 +247,68 @@
 
 		.ex-mission-year {
 			color: var(--accent);
+			font-variant-numeric: tabular-nums;
+		}
+
+		.ex-mission-row.future .ex-mission-year { color: #ffcc44; }
+
+		.ex-mission-badge {
+			display: inline-block;
+			font-size: 9.5px;
+			font-weight: 600;
+			letter-spacing: 0.8px;
+			text-transform: uppercase;
+			color: #ffcc44;
+			border: 1px solid #ffcc44;
+			border-radius: 8px;
+			padding: 1px 7px;
+			margin-left: 4px;
+			vertical-align: 1px;
+		}
+
+		/* timeline missioni */
+		.ex-timeline {
+			position: relative;
+			height: 34px;
+			margin: 4px 4px 14px;
+		}
+
+		.ex-timeline-line {
+			position: absolute;
+			left: 0;
+			right: 0;
+			top: 14px;
+			height: 2px;
+			background: var(--border-hover);
+			border-radius: 1px;
+		}
+
+		.ex-timeline-dot {
+			position: absolute;
+			top: 10px;
+			width: 10px;
+			height: 10px;
+			margin-left: -5px;
+			border-radius: 50%;
+			background: var(--accent);
+			box-shadow: 0 0 6px var(--accent-glow);
+			cursor: default;
+		}
+
+		.ex-timeline-dot.future {
+			background: #ffcc44;
+			box-shadow: 0 0 6px #ffcc44;
+		}
+
+		.ex-timeline-labels {
+			position: absolute;
+			left: 0;
+			right: 0;
+			top: 20px;
+			display: flex;
+			justify-content: space-between;
+			font-size: 10px;
+			color: var(--text-secondary);
 			font-variant-numeric: tabular-nums;
 		}
 
@@ -546,4 +610,9 @@
 		@media (max-width: 760px) {
 			.ex-side { width: 100vw; max-width: none; top: 55%; }
 			.ex-detail { display: none !important; }
+		}
+
+		/* l'overlay blocca lo scroll del simulatore sotto di sé */
+		body.explore-open {
+			overflow: hidden;
 		}

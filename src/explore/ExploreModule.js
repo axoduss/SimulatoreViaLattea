@@ -61,6 +61,9 @@ export const ExploreModule = {
     document.body.classList.add('explore-open'); // pausa il simulatore via CSS (canvas nascosto sotto)
 
     const host = document.getElementById('explore-body');
+    // se era già aperto per un altro corpo, libera prima il viewer precedente
+    if (this.viewer) { this.viewer.dispose(); this.viewer = null; }
+    host.innerHTML = '';
     this.viewer = new MoonViewer(host, body, getExploreLang());
     this.viewer.start();
     this.openedId = bodyId;

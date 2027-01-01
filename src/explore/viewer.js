@@ -208,7 +208,12 @@ export class MoonViewer {
       const shellR = inner > 0 ? (outer + inner) / 2 : outer * 0.6;
       const shell = new THREE.Mesh(
         new THREE.SphereGeometry(Math.max(shellR, 0.02), 64, 64),
-        new THREE.MeshStandardMaterial({ color: layer.color, roughness: 0.9, transparent: true, opacity: 0.95 })
+        new THREE.MeshStandardMaterial({
+          color: layer.color, roughness: 0.9,
+          // trasparenti e senza depthWrite: i gusci interni restano visibili attraverso l'esterno
+          transparent: true, opacity: idx === arr.length - 1 ? 0.55 : 0.75,
+          depthWrite: false, side: THREE.DoubleSide
+        })
       );
       shell.userData.layer = layer;
       this.internalGroup.add(shell);
@@ -225,6 +230,11 @@ export class MoonViewer {
     this.buildAtlasMarkers();
     this.buildMissionMarkers();
     this.refreshMarkerVisibility();
+    // reazione ai cambi di layout del pannello/overlay (non solo al resize della finestra)
+    if (typeof ResizeObserver !== 'undefined') {
+      this._ro = new ResizeObserver(() => this.resize());
+      this._ro.observe(this.canvasHost);
+    }
   }
 
   _makeMarker(color) {
@@ -327,11 +337,7 @@ export class MoonViewer {
 
   hideDetail() {
     this.detail.style.display = 'none';
-    if (this.selected && this.selected.userData.ring) {
-      this.selected.userData.ring.material.color.set(this.selected.userData.type === 'mission'
-        ? (this.selected.userData.mission.status === 'future' ? 0xffcc44 : 0xff6644)
-        : 0x66ccff);
-    }
+    this._restoreSelectedColor();
     this.selected = null;
   }
 
@@ -442,10 +448,7 @@ export class MoonViewer {
         let obj = hits[0].object;
         while (obj && !obj.userData.type) obj = obj.parent;
         if (obj && obj.userData.type && obj.userData.ring) {
-          if (this.selected && this.selected.userData.ring) this.selected.userData.ring.material.color.set(
-            this.selected.userData.type === 'mission'
-              ? (this.selected.userData.mission.status === 'future' ? 0xffcc44 : 0xff6644)
-              : 0x66ccff);
+          this._restoreSelectedColor();
           this.selected = obj;
           obj.userData.ring.material.color.set(0xffff00);
           this.showDetail(obj.userData);
@@ -454,6 +457,15 @@ export class MoonViewer {
         this.hideDetail();
       }
     });
+  }
+
+  _restoreSelectedColor() {
+    if (this.selected && this.selected.userData.ring) {
+      this.selected.userData.ring.material.color.set(
+        this.selected.userData.type === 'mission'
+          ? (this.selected.userData.mission.status === 'future' ? 0xffcc44 : 0xff6644)
+          : 0x66ccff);
+    }
   }
 
   resize() {
@@ -499,6 +511,7 @@ export class MoonViewer {
   dispose() {
     this.stop();
     window.removeEventListener('resize', this._onResize);
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
     this.scene.traverse(obj => {
       if (obj.geometry) obj.geometry.dispose();
       if (obj.material) {

@@ -7,19 +7,24 @@ import { fetchNasaImages } from './api.js';
 import { AI } from './ai-shared.js';
 
 // ---------- Formattazione ----------
-const fmt = (n, dec = 0) => Number(n).toLocaleString('it-IT', { maximumFractionDigits: dec });
+const fmt = (n, dec = 0, lang) =>
+  Number(n).toLocaleString(lang === 'en' ? 'en-US' : 'it-IT', { maximumFractionDigits: dec });
 
 export function physicsRows(physics, lang) {
   const L = lang === 'en' ? 'en' : 'it';
   const rows = [];
   rows.push([t('radius'), `${fmt(physics.radiusKm, 1)} ${t('km')}`]);
+  rows.push([t('diameter'), `${fmt(physics.radiusKm * 2, 1)} ${t('km')}`]);
   rows.push([t('mass'), `${physics.massKg.toExponential(3).replace('e+', '×10^')} ${t('kg')}`]);
+  rows.push([t('density'), physics.densityGcm3 ? `${fmt(physics.densityGcm3, 3)} ${t('gPerCm3')}` : '—']);
   rows.push([t('gravity'), `${fmt(physics.gravity, 2)} ${t('mPerS2')}`]);
   rows.push([t('temperature'), `${physics.tempMin} … +${physics.tempMax} ${t('celsius')}`]);
-  rows.push([t('distance'), `${fmt(physics.distanceKm)} ${t('km')}`]);
+  rows.push([t('distance'), `${fmt(physics.distanceKm, 0, lang)} ${t('km')}`]);
   rows.push([t('orbitPeriod'), `${fmt(physics.orbitalPeriodDays, 2)} ${t('days')}`]);
+  rows.push([t('rotationPeriod'), physics.rotationPeriodDays ? `${fmt(physics.rotationPeriodDays, 2)} ${t('days')}` : '—']);
+  rows.push([t('orbitInclination'), physics.orbitInclinationDeg ? `${fmt(physics.orbitInclinationDeg, 2)}°` : '—']);
   rows.push([t('lunarDay'), `${fmt(physics.dayLengthHours, 1)} ${t('hours')}`]);
-  rows.push([t('escapeVel'), `${fmt(physics.escapeVel, 2)} ${t('kmPerS')}`]);
+  rows.push([t('escapeVel'), `${fmt(physics.escapeVel ?? physics.escapeVelocity, 2)} ${t('kmPerS')}`]);
   return rows;
 }
 
@@ -76,13 +81,32 @@ export function buildDataSection(body, lang) {
     wrap.appendChild(card);
   }
 
-  // Missioni (elenco completo nel pannello)
+  // Missioni (timeline visiva + elenco completo nel pannello)
   if (body.missions && body.missions.length) {
     const card = el('div', 'ex-card');
     card.appendChild(el('h3', 'ex-card-title', t('missionsList')));
-    body.missions.slice().sort((a, b) => a.year - b.year).forEach(m => {
-      const row = el('div', 'ex-mission-row');
-      row.innerHTML = `<span class="ex-mission-year">${m.year}</span> <b>${m.name}</b> — ${field(m.note)}`;
+    const sorted = body.missions.slice().sort((a, b) => a.year - b.year);
+    // timeline visiva: tacche sul filo dal primo all'ultimo anno
+    const years = sorted.map(m => m.year);
+    const y0 = Math.min(...years), y1 = Math.max(...years);
+    const span = Math.max(y1 - y0, 1);
+    const tl = el('div', 'ex-timeline');
+    const line = el('div', 'ex-timeline-line');
+    sorted.forEach(m => {
+      const dot = el('div', 'ex-timeline-dot' + (m.status === 'future' ? ' future' : ''));
+      dot.style.left = `${((m.year - y0) / span) * 100}%`;
+      dot.title = `${m.name} (${m.year})`;
+      tl.appendChild(dot);
+    });
+    tl.appendChild(line);
+    const labels = el('div', 'ex-timeline-labels');
+    labels.appendChild(el('span', '', String(y0)));
+    labels.appendChild(el('span', '', String(y1)));
+    tl.appendChild(labels);
+    card.appendChild(tl);
+    sorted.forEach(m => {
+      const row = el('div', 'ex-mission-row' + (m.status === 'future' ? ' future' : ''));
+      row.innerHTML = `<span class="ex-mission-year">${m.year}</span> <b>${m.name}</b>${m.status === 'future' ? ` <span class="ex-mission-badge">${lang === 'en' ? 'planned' : 'programmata'}</span>` : ''} — ${field(m.note)}`;
       if (m.source) {
         const a = el('a', 'ex-source-link', ' ↗');
         a.href = m.source; a.target = '_blank'; a.rel = 'noopener';
@@ -96,7 +120,7 @@ export function buildDataSection(body, lang) {
   // Fonti
   if (body.sources && body.sources.length) {
     const card = el('div', 'ex-card ex-sources-card');
-    card.appendChild(el('h3', 'ex-card-title', 'Fonti'));
+    card.appendChild(el('h3', 'ex-card-title', t('sources')));
     const ul = el('ul', 'ex-sources');
     body.sources.forEach(s => {
       const li = el('li');
