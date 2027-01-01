@@ -75,6 +75,25 @@ export const ExploreModule = {
         if (anchor && anchor.parentElement) anchor.parentElement.replaceChild(card, anchor);
         this.viewer.galleryCard = card;
       }
+    }).catch(() => {
+      // fallback statico: mostra "immagini non disponibili" al posto dell'anchor vuoto
+      if (this.openedId === bodyId && this.viewer && this.viewer.galleryCard) {
+        const anchor = this.viewer.galleryCard;
+        if (anchor && anchor.parentElement) {
+          const fallback = document.createElement('div');
+          fallback.className = 'ex-card ex-gallery-card';
+          const h = document.createElement('h3');
+          h.className = 'ex-card-title';
+          h.textContent = (getExploreLang() === 'en' ? 'NASA gallery' : 'Galleria NASA');
+          const p = document.createElement('div');
+          p.className = 'ex-gallery-grid ex-gallery-empty';
+          p.textContent = (getExploreLang() === 'en' ? 'Images not available.' : 'Immagini non disponibili.');
+          fallback.appendChild(h);
+          fallback.appendChild(p);
+          anchor.parentElement.replaceChild(fallback, anchor);
+          this.viewer.galleryCard = fallback;
+        }
+      }
     });
   },
 

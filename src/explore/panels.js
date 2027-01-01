@@ -142,7 +142,13 @@ export async function buildGallerySection(body) {
   card.appendChild(el('h3', 'ex-card-title', t('gallery')));
   const grid = el('div', 'ex-gallery-grid', t('galleryLoading'));
   card.appendChild(grid);
-  const images = await fetchNasaImages(field(body.name) + ' moon', 8);
+  let images = [];
+  try {
+    images = await Promise.race([
+      fetchNasaImages(field(body.name) + ' moon', 8),
+      new Promise(resolve => setTimeout(() => resolve([]), 12000)) // rete lenta: non restare in caricamento
+    ]);
+  } catch { images = []; }
   grid.innerHTML = '';
   if (!images.length) {
     grid.textContent = t('galleryEmpty');

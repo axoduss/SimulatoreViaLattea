@@ -37,6 +37,15 @@ async function fetchWithTimeout(url) {
   }
 }
 
+// Legge il body con timeout proprio: senza questo, un body lento/pending
+// può lasciare la promise appesa all'infinito (e l'indicatore "Carico…" visibile).
+function jsonWithTimeout(res, ms = TIMEOUT_MS) {
+  return Promise.race([
+    res.json(),
+    new Promise((_, rej) => setTimeout(() => rej(new Error('body timeout')), ms))
+  ]);
+}
+
 // Restituisce un array di { title, url, thumb, date } oppure [] in caso di errore.
 export async function fetchNasaImages(query, limit = 8) {
   const cacheKey = `${query}:${limit}`;
@@ -46,7 +55,7 @@ export async function fetchNasaImages(query, limit = 8) {
     const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(query)}&media_type=image`;
     const res = await fetchWithTimeout(url);
     if (!res.ok) return [];
-    const data = await res.json();
+    const data = await jsonWithTimeout(res);
     const items = (data.collection && data.collection.items) || [];
     const out = [];
     for (const item of items) {
