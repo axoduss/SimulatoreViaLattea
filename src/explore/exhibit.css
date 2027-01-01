@@ -48,3 +48,13 @@
 .exh-bubble.user{align-self:flex-end;background:#6b4d16;border-bottom-right-radius:5px}
 .exh-chat-form{display:flex;gap:8px}.exh-chat-form input{flex:1;background:#08131b;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:12px 16px}
 .exh-chat-form button{background:#101b23;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:10px 16px;cursor:pointer}.exh-chat-send{border-color:#d6a84b!important}
+
+.exh-bubble p{margin:0 0 10px;color:inherit}.exh-bubble p:last-child{margin-bottom:0}
+.exh-bubble ol,.exh-bubble ul{margin:8px 0;padding-left:22px}.exh-bubble li{margin:5px 0}
+.exh-bubble h3,.exh-bubble h4,.exh-bubble h5{margin:12px 0 6px}.exh-bubble code{background:rgba(255,255,255,.1);padding:1px 5px;border-radius:5px}.exh-bubble a{color:#ffd37a}
+
+.exh-quiz{width:min(620px,88%)}
+.exh-quiz-options{display:grid;gap:8px;margin-top:14px}
+.exh-quiz-option{text-align:left;background:rgba(255,255,255,.05);color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:12px 14px;cursor:pointer}
+.exh-quiz-option:hover:not(:disabled){border-color:#d6a84b}.exh-quiz-option.correct{background:rgba(46,160,67,.28);border-color:#3fb950}.exh-quiz-option.wrong{background:rgba(248,81,73,.24);border-color:#f85149}
+.exh-quiz-feedback{margin-top:14px}.exh-quiz-next{margin-top:12px;background:#101b23;color:#fff;border:1px solid #d6a84b;border-radius:999px;padding:9px 15px;cursor:pointer}

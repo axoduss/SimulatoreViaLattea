@@ -10,6 +10,23 @@ const el=(tag,cls,html)=>{const n=document.createElement(tag);if(cls)n.className
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const latLon=(lat,lon,r=1.012)=>{const la=THREE.MathUtils.degToRad(lat),lo=THREE.MathUtils.degToRad(lon);
   return new THREE.Vector3(r*Math.cos(la)*Math.cos(lo),r*Math.sin(la),-r*Math.cos(la)*Math.sin(lo));};
+const renderMarkdown=text=>{
+  const lines=esc(text).split(/\n/);let html='',list=null;
+  const inline=t=>t
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*]+)\*/g,'$1<em>$2</em>')
+    .replace(/`([^`]+)`/g,'<code>$1</code>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+  const close=()=>{if(list){html+=`</${list}>`;list=null;}};
+  for(const raw of lines){
+    const line=raw.trim();
+    const ol=line.match(/^\d+[.)]\s+(.*)$/),ul=line.match(/^[-*•]\s+(.*)$/),h=line.match(/^(#{1,3})\s+(.*)$/);
+    if(ol){if(list!=='ol'){close();html+='<ol>';list='ol';}html+=`<li>${inline(ol[1])}</li>`;}
+    else if(ul){if(list!=='ul'){close();html+='<ul>';list='ul';}html+=`<li>${inline(ul[1])}</li>`;}
+    else{close();if(h)html+=`<h${h[1].length+2}>${inline(h[2])}</h${h[1].length+2}>`;else if(line)html+=`<p>${inline(line)}</p>`;}
+  }
+  close();return html;
+};
 const sourceLink=(url,label='Fonte')=>url?`<a class="exh-source" href="${esc(url)}" target="_blank" rel="noopener">${label} ↗</a>`:'';
 
 export class MoonViewer{
@@ -262,7 +279,7 @@ export class MoonViewer{
     const quiz=el('button','exh-chat-quiz','🎯 Quiz');
     const send=el('button','exh-chat-send',this.lang==='en'?'Send':'Invia');
     form.append(input,quiz,send);chat.append(status,messages,form);this.panel.appendChild(chat);
-    const bubble=(role,text)=>{const b=el('div',`exh-bubble ${role}`,esc(text));messages.appendChild(b);messages.scrollTop=messages.scrollHeight;return b;};
+    const bubble=(role,text)=>{const b=el('div',`exh-bubble ${role}`);b.innerHTML=role==='assistant'?renderMarkdown(text):esc(text);messages.appendChild(b);messages.scrollTop=messages.scrollHeight;return b;};
     bubble('assistant',this.lang==='en'?'Hi, ask me anything about this world.':'Ciao, chiedimi pure qualcosa su questo mondo.');
     AI.init(true).then(ok=>{status.textContent=ok?`${AI.provider} · ${AI.model}`:(this.lang==='en'?'No reachable model: check Settings.':'Nessun modello raggiungibile: controlla le Impostazioni.');});
     const ask=async(prompt,shown)=>{
@@ -271,11 +288,47 @@ export class MoonViewer{
         if(!AI.enabled)await AI.init(true);
         if(!AI.enabled)throw new Error('AI_DISABLED');
         status.textContent=`${AI.provider} · ${AI.model}`;
-        await AI.ask({prompt,system:`Sei una guida esperta di astronomia. Rispondi in ${this.lang==='en'?'English':'italiano'}, chiaro e conciso. Corpo: ${field(this.body.name)}.`,stream:true,timeout:120000,onChunk:(_p,full)=>{out.textContent=full;messages.scrollTop=messages.scrollHeight;}});
+        await AI.ask({prompt,system:`Sei una guida esperta di astronomia. Rispondi in ${this.lang==='en'?'English':'italiano'}, chiaro e conciso. Corpo: ${field(this.body.name)}.`,stream:true,timeout:120000,onChunk:(_p,full)=>{out.innerHTML=renderMarkdown(full);messages.scrollTop=messages.scrollHeight;}});
       }catch(e){out.textContent=e.message==='AI_DISABLED'?(this.lang==='en'?'No reachable model: check Settings.':'Nessun modello raggiungibile: controlla le Impostazioni.'):(this.lang==='en'?'Expert unavailable right now.':'Esperto non raggiungibile al momento.');}
     };
     const submit=()=>{const q=input.value.trim();if(!q)return;input.value='';ask(q,q);};
     send.addEventListener('click',submit);input.addEventListener('keydown',e=>{if(e.key==='Enter')submit();});
-    quiz.addEventListener('click',()=>ask('Crea un quiz di 3 domande a scelta multipla su questo corpo celeste, con risposte e spiegazioni alla fine.','🎯 Quiz'));
+    quiz.addEventListener('click',async()=>{
+      bubble('user','🎯 Quiz');
+      const box=el('div','exh-bubble assistant exh-quiz');box.innerHTML='<p>Preparo le domande…</p>';messages.appendChild(box);
+      try{
+        if(!AI.enabled)await AI.init(true);
+        if(!AI.enabled)throw new Error('AI_DISABLED');
+        const data=await AI.ask({json:true,timeout:120000,
+          system:`Sei una guida esperta di astronomia. Rispondi solo con JSON valido. Corpo: ${field(this.body.name)}.`,
+          prompt:`Crea un quiz di 3 domande a scelta multipla su questo corpo celeste, difficoltà crescente, in ${this.lang==='en'?'English':'italiano'}.
+Formato obbligatorio: {"questions":[{"q":"domanda","options":["a","b","c","d"],"answer":0,"explain":"spiegazione breve"}]}
+answer è l'indice 0-3 della risposta corretta. Non aggiungere testo fuori dal JSON.`});
+        const questions=(data?.questions||[]).filter(q=>q.q&&Array.isArray(q.options)&&q.options.length>=2);
+        if(!questions.length)throw new Error('BAD_QUIZ');
+        let idx=0,score=0;
+        const render=()=>{
+          if(idx>=questions.length){
+            box.innerHTML=`<h3>Quiz completato</h3><p>Punteggio: <strong>${score} / ${questions.length}</strong></p>`;
+            const again=el('button','exh-quiz-next','Nuovo quiz');again.addEventListener('click',()=>quiz.click());box.appendChild(again);return;
+          }
+          const q=questions[idx];
+          box.innerHTML=`<div class="exh-meta">Domanda ${idx+1} / ${questions.length} · Punti ${score}</div><h3>${esc(q.q)}</h3>`;
+          const opts=el('div','exh-quiz-options');
+          q.options.forEach((opt,i)=>{
+            const b=el('button','exh-quiz-option',`${'ABCD'[i]}. ${esc(opt)}`);
+            b.addEventListener('click',()=>{
+              if(box.dataset.done)return;box.dataset.done='1';
+              const correct=i===q.answer;if(correct)score++;
+              opts.querySelectorAll('button').forEach((x,j)=>{x.disabled=true;x.classList.toggle('correct',j===q.answer);x.classList.toggle('wrong',j===i&&!correct);});
+              const fb=el('div','exh-quiz-feedback',`<p><strong>${correct?'Corretto.':'Non proprio.'}</strong> ${esc(q.explain||'')}</p>`);
+              const next=el('button','exh-quiz-next',idx===questions.length-1?'Vedi risultato':'Prossima domanda');
+              next.addEventListener('click',()=>{idx++;delete box.dataset.done;render();});
+              box.append(fb,next);
+            });opts.appendChild(b);
+          });box.appendChild(opts);messages.scrollTop=messages.scrollHeight;
+        };render();
+      }catch(e){box.innerHTML=`<p>${e.message==='AI_DISABLED'?'Nessun modello raggiungibile: controlla le Impostazioni.':'Quiz non disponibile, riprova.'}</p>`;}
+    });
   }
 }
