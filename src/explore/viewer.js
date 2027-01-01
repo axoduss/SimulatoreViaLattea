@@ -8,6 +8,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { t, field } from './i18n.js';
 import { buildDataSection, buildGallerySection, buildExpertSection } from './panels.js';
 import { attachScienceFeatures } from './science.js';
+import { attachExhibit } from './exhibit.js';
 
 const KM = 1737.4;          // raggio lunare in km
 const R = 1;                // raggio della sfera in unità di scena
@@ -66,6 +67,7 @@ export class MoonViewer {
     // accordion, ricerca, caption): non toccano le funzioni v1
     try {
       attachScienceFeatures(this, this.body);
+      attachExhibit(this, this.body);
     } catch (e) {
       console.warn('[Explore] funzioni scientifiche v2 non attive:', e);
     }
