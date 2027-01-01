@@ -333,37 +333,83 @@
 		controls.maxDistance = 2000;
         controls.enablePan = true;
 
-        // === STARS ===
+        // === STARS (magnitudini, colori stellari, Via Lattea) ===
         function createStars() {
-            const geometry = new THREE.BufferGeometry();
-            const count = 12000;
+            // Sfera celeste con Via Lattea molto tenue
+            const skyTex = new THREE.TextureLoader().load('Texture/Sun_Moon_Stars/2k_stars_milky_way.jpg');
+            skyTex.colorSpace = THREE.SRGBColorSpace;
+            const sky = new THREE.Mesh(
+                new THREE.SphereGeometry(1800, 48, 32),
+                new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, transparent: true, opacity: 0.32, depthWrite: false })
+            );
+            sky.name = 'Starfield'; sky.rotation.z = 0.9; sky.rotation.x = 0.35;
+            scene.add(sky);
+
+            const count = 9000;
             const positions = new Float32Array(count * 3);
+            const colors = new Float32Array(count * 3);
             const sizes = new Float32Array(count);
-
+            const phases = new Float32Array(count);
+            const palette = [
+                [0.62,0.72,1.0],[0.78,0.85,1.0],[1,1,1],[1,0.95,0.88],
+                [1,0.88,0.72],[1,0.76,0.55],[1,0.62,0.45]
+            ];
             for (let i = 0; i < count; i++) {
-                const r = 600 + Math.random() * 800;
-                const theta = Math.random() * Math.PI * 2;
-                const phi = Math.acos(2 * Math.random() - 1);
-                positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-                positions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-                positions[i * 3 + 2] = r * Math.cos(phi);
-                sizes[i] = 0.5 + Math.random() * 1.5;
+                // 45% delle stelle concentrate nella fascia galattica
+                let dir;
+                if (Math.random() < 0.45) {
+                    const a = Math.random() * Math.PI * 2;
+                    const spread = (Math.random() + Math.random() + Math.random() - 1.5) * 0.16;
+                    dir = new THREE.Vector3(Math.cos(a), spread, Math.sin(a)).normalize();
+                    dir.applyEuler(new THREE.Euler(0.35, 0, 0.9));
+                } else {
+                    const theta = Math.random() * Math.PI * 2;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    dir = new THREE.Vector3(Math.sin(phi)*Math.cos(theta), Math.cos(phi), Math.sin(phi)*Math.sin(theta));
+                }
+                const r = 1500;
+                positions.set([dir.x*r, dir.y*r, dir.z*r], i*3);
+                // Distribuzione magnitudini: poche brillanti, moltissime deboli
+                const mag = Math.pow(Math.random(), 3.2);
+                sizes[i] = 0.8 + mag * 3.4;
+                const c = palette[Math.floor(Math.pow(Math.random(),1.4) * palette.length)];
+                const bright = 0.25 + mag * 0.95;
+                colors.set([c[0]*bright, c[1]*bright, c[2]*bright], i*3);
+                phases[i] = Math.random() * Math.PI * 2;
             }
-
+            const geometry = new THREE.BufferGeometry();
             geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-            geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-
-            const material = new THREE.PointsMaterial({
-                color: 0xffffff,
-                size: 0.7,
-                sizeAttenuation: true,
-                transparent: true,
-                opacity: 0.85
+            geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+            geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+            geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+            const material = new THREE.ShaderMaterial({
+                transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+                uniforms: { uTime: { value: 0 }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) } },
+                vertexShader: `
+                    attribute vec3 aColor; attribute float aSize; attribute float aPhase;
+                    uniform float uTime; uniform float uPixelRatio;
+                    varying vec3 vColor; varying float vTwinkle;
+                    void main(){
+                        vColor = aColor;
+                        vTwinkle = 0.92 + 0.08 * sin(uTime * 1.7 + aPhase);
+                        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                        gl_PointSize = aSize * uPixelRatio;
+                        gl_Position = projectionMatrix * mv;
+                    }`,
+                fragmentShader: `
+                    varying vec3 vColor; varying float vTwinkle;
+                    void main(){
+                        vec2 uv = gl_PointCoord - 0.5;
+                        float d = length(uv);
+                        float core = smoothstep(0.5, 0.0, d);
+                        float glow = pow(core, 3.0);
+                        gl_FragColor = vec4(vColor * vTwinkle, glow);
+                    }`
             });
-
             const starfield = new THREE.Points(geometry, material);
             starfield.name = 'Starfield';
             scene.add(starfield);
+            window.__starMaterial = material;
         }
         createStars();
 
@@ -582,7 +628,8 @@
             kuiperBelt.userData.material.map = asteroidTexture;
             kuiperBelt.userData.material.needsUpdate = true;
         }
-        scene.add(new THREE.AmbientLight(0x222233, 0.6));
+        scene.add(new THREE.AmbientLight(0x2a3550, 0.32));
+        scene.add(new THREE.HemisphereLight(0x33415e, 0x0a0c12, 0.22));
 
 		const sunLight = new THREE.PointLight(0xffffff, 1.8, 0, 0);
         sunLight.position.set(0, 0, 0);
@@ -593,7 +640,7 @@
 		const sunRadiusScene = sunRadiusAU * AU_SCALE;
 		const sunGeo = new THREE.SphereGeometry(sunRadiusScene, 64, 64);
         
-		const sunMat = new THREE.MeshBasicMaterial({ map: textures.sun.low });
+		const sunMat = new THREE.MeshBasicMaterial({ map: textures.sun.low, color: 0xfff2cc });
 		const sun = new THREE.Mesh(sunGeo, sunMat);
 		sun.userData.currentLOD = 'low';
         scene.add(sun);
@@ -624,6 +671,18 @@
 		}));
         glowSprite.scale.set(sunRadiusScene * 6, sunRadiusScene * 6, 1);
         sun.add(glowSprite);
+        const coronaLayers = [glowSprite];
+        [[10, 0.22, 0xffcc66], [17, 0.10, 0xff9944], [28, 0.045, 0xff7722]].forEach(([scale, opacity, color]) => {
+            const layer = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: makeGlowTexture(), color, transparent: true,
+                blending: THREE.AdditiveBlending, opacity, depthWrite: false
+            }));
+            layer.scale.set(sunRadiusScene * scale, sunRadiusScene * scale, 1);
+            layer.userData.baseScale = scale; layer.userData.baseOpacity = opacity;
+            sun.add(layer); coronaLayers.push(layer);
+        });
+        window.__coronaLayers = coronaLayers;
+        window.__sunRadiusScene = sunRadiusScene;
 
         // === PLANET DATA ===
         // radius in AU (raggio reale in km * KM_TO_AU)
@@ -653,12 +712,100 @@
 			const mat = new THREE.MeshStandardMaterial({
 				map: planetTexture,
 				color: planetTexture ? 0xffffff : data.color,
-				roughness: 0.9,
-				metalness: 0.1
+				roughness: 1.0,
+				metalness: 0.0
 			});
             const mesh = new THREE.Mesh(geo, mat);
 			mesh.userData.currentLOD = 'low';
             scene.add(mesh);
+
+            // Atmosfera: guscio Fresnel che brilla sul bordo
+            const atmosphereDefs = {
+                'Venere':  [0xe8c98a, 1.2, 0.95],
+                'Terra':   [0x4d9fff, 1.18, 1.15],
+                'Marte':   [0xd88a5a, 1.12, 0.4],
+                'Giove':   [0xd8b48a, 1.15, 0.6],
+                'Saturno': [0xe0c48a, 1.15, 0.6],
+                'Urano':   [0x9fe0e8, 1.17, 0.8],
+                'Nettuno': [0x5a8aff, 1.17, 0.8]
+            };
+            const atmoDef = atmosphereDefs[data.name];
+            if (atmoDef) {
+                const [atmoColor, atmoScale, atmoIntensity] = atmoDef;
+                const atmo = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.radiusAU * AU_SCALE * atmoScale, 48, 48),
+                    new THREE.ShaderMaterial({
+                        transparent: true, blending: THREE.AdditiveBlending,
+                        side: THREE.BackSide, depthWrite: false,
+                        uniforms: {
+                            uColor: { value: new THREE.Color(atmoColor) },
+                            uIntensity: { value: atmoIntensity },
+                            uSunDir: { value: new THREE.Vector3(1, 0, 0) }
+                        },
+                        vertexShader: `
+                            varying vec3 vNormal; varying vec3 vWorldPos;
+                            void main(){
+                                vNormal = normalize(mat3(modelMatrix) * normal);
+                                vec4 wp = modelMatrix * vec4(position, 1.0);
+                                vWorldPos = wp.xyz;
+                                gl_Position = projectionMatrix * viewMatrix * wp;
+                            }`,
+                        fragmentShader: `
+                            uniform vec3 uColor; uniform float uIntensity; uniform vec3 uSunDir;
+                            varying vec3 vNormal; varying vec3 vWorldPos;
+                            void main(){
+                                vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                                float rim = 1.0 - abs(dot(viewDir, normalize(vNormal)));
+                                float fresnel = pow(rim, 5.0);
+                                float fade = 1.0 - smoothstep(0.70, 1.0, rim);
+                                float sunSide = clamp(dot(normalize(vNormal), uSunDir) * 0.6 + 0.55, 0.08, 1.0);
+                                gl_FragColor = vec4(uColor, fresnel * fade * uIntensity * sunSide);
+                            }`
+                    })
+                );
+                mesh.add(atmo);
+                mesh.userData.atmosphere = atmo;
+
+                // Scattering interno sul bordo del disco + tinta tramonto al terminatore
+                const duskColors = { 'Terra': 0xff8a4d, 'Venere': 0xffb36b, 'Marte': 0xff9a5a };
+                const inner = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.radiusAU * AU_SCALE * 1.012, 64, 64),
+                    new THREE.ShaderMaterial({
+                        transparent: true, blending: THREE.AdditiveBlending,
+                        side: THREE.FrontSide, depthWrite: false,
+                        uniforms: {
+                            uDay: { value: new THREE.Color(atmoColor) },
+                            uDusk: { value: new THREE.Color(duskColors[data.name] || atmoColor) },
+                            uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+                            uIntensity: { value: atmoIntensity }
+                        },
+                        vertexShader: `
+                            varying vec3 vNormal; varying vec3 vWorldPos;
+                            void main(){
+                                vNormal = normalize(mat3(modelMatrix) * normal);
+                                vec4 wp = modelMatrix * vec4(position, 1.0);
+                                vWorldPos = wp.xyz;
+                                gl_Position = projectionMatrix * viewMatrix * wp;
+                            }`,
+                        fragmentShader: `
+                            uniform vec3 uDay; uniform vec3 uDusk; uniform vec3 uSunDir; uniform float uIntensity;
+                            varying vec3 vNormal; varying vec3 vWorldPos;
+                            void main(){
+                                vec3 n = normalize(vNormal);
+                                vec3 viewDir = normalize(cameraPosition - vWorldPos);
+                                float rim = pow(1.0 - max(dot(viewDir, n), 0.0), 4.0);
+                                float sunDot = dot(n, uSunDir);
+                                float day = smoothstep(-0.12, 0.45, sunDot);
+                                float dusk = exp(-pow(sunDot * 5.0, 2.0));
+                                vec3 col = mix(uDusk, uDay, day);
+                                float a = rim * (day * 0.8 + dusk * 0.55) * uIntensity;
+                                gl_FragColor = vec4(col, a);
+                            }`
+                    })
+                );
+                mesh.add(inner);
+                mesh.userData.atmosphereInner = inner;
+            }
 
 			// Saturn rings
 			if (data.name === 'Saturno') {
@@ -2269,6 +2416,23 @@
 			kuiperBelt.children.forEach(child => { child.scale.setScalar(asteroidScale * 0.8); });
 			
 			
+            if (window.__starMaterial) window.__starMaterial.uniforms.uTime.value = performance.now() / 1000;
+            if (window.__coronaLayers) {
+                const t = performance.now() / 1000;
+                window.__coronaLayers.forEach((layer, i) => {
+                    if (!layer.userData.baseScale) return;
+                    const pulse = 1 + Math.sin(t * 0.7 + i * 1.7) * 0.035;
+                    const sc = window.__sunRadiusScene * layer.userData.baseScale * pulse;
+                    layer.scale.set(sc, sc, 1);
+                    layer.material.opacity = layer.userData.baseOpacity * (1 + Math.sin(t * 0.9 + i * 2.3) * 0.12);
+                });
+            }
+            planets.forEach(planet => {
+                const atmo = planet.mesh.userData.atmosphere;
+                if (atmo) atmo.material.uniforms.uSunDir.value.copy(planet.mesh.position).normalize().negate();
+                const atmoInner = planet.mesh.userData.atmosphereInner;
+                if (atmoInner) atmoInner.material.uniforms.uSunDir.value.copy(planet.mesh.position).normalize().negate();
+            });
             composer.render();
         }
 
