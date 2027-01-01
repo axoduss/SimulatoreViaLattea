@@ -83,11 +83,12 @@ const src = readFileSync(new URL('./viewer.js', import.meta.url), 'utf8')
   .replace(/import \{ OrbitControls \} from 'three\/addons\/controls\/OrbitControls\.js';/, "const { OrbitControls } = shim.oc;")
   .replace(/import \{ t, field \} from '\.\/i18n\.js';/, "const { t, field } = shim.i18n;")
   .replace(/import \{ buildDataSection, buildGallerySection, buildExpertSection \} from '\.\/panels\.js';/, "const { buildDataSection, buildGallerySection, buildExpertSection } = shim.panels;")
+  .replace(/import \{ attachScienceFeatures \} from '\.\/science\.js';/, "const attachScienceFeatures = shim.attachScienceFeatures;")
   .replace('export class MoonViewer', 'class MoonViewer');
 
 const mod = { exports: {} };
 new vm.Script(src + '\nmodule.exports = { MoonViewer };', { filename: 'viewer.test.js' })
-  .runInNewContext({ shim: { three, oc: addons, i18n, panels }, module: mod, exports: mod.exports, document: doc, window: globalThis.window, performance: globalThis.performance, requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame, assert });
+  .runInNewContext({ shim: { three, oc: addons, i18n, panels, attachScienceFeatures: () => {} }, module: mod, exports: mod.exports, document: doc, window: globalThis.window, performance: globalThis.performance, requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame, setTimeout, clearTimeout, assert });
 
 const { MoonViewer } = mod.exports;
 

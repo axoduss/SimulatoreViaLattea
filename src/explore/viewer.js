@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { t, field } from './i18n.js';
 import { buildDataSection, buildGallerySection, buildExpertSection } from './panels.js';
+import { attachScienceFeatures } from './science.js';
 
 const KM = 1737.4;          // raggio lunare in km
 const R = 1;                // raggio della sfera in unità di scena
@@ -43,10 +44,31 @@ export class MoonViewer {
     this.markers = [];
     this.selected = null;
     this.tour = null; // { stops, idx }
-    this._buildDOM();
-    this._buildScene();
-    this._buildLayers();
+    this._loaderDone = false;
+    try {
+      this._buildDOM();
+      this._buildScene();
+    } catch (e) {
+      // init sincrono fallito (es. WebGL non disponibile): il loader DEVE chiudersi
+      console.warn('[Explore] init viewer fallito:', e);
+      this._finishLoading();
+      throw e;
+    }
+    this._armLoaderTimeout();
+    try {
+      this._buildLayers();
+    } catch (e) {
+      console.warn('[Explore] init layer fallito (il globo resta visibile):', e);
+      this._finishLoading();
+    }
     this._bindEvents();
+    // funzioni avanzate v2 (tour a capitoli, vista mappa, concept map,
+    // accordion, ricerca, caption): non toccano le funzioni v1
+    try {
+      attachScienceFeatures(this, this.body);
+    } catch (e) {
+      console.warn('[Explore] funzioni scientifiche v2 non attive:', e);
+    }
   }
 
   // ---------------- DOM ----------------
@@ -109,9 +131,32 @@ export class MoonViewer {
     this.tourBox.style.display = 'none';
     c.appendChild(this.tourBox);
 
-    // loader
+    // loader — testo neutro; nascosto da _finishLoading() appena il globo è pronto.
+    // Struttura robusta v2:
+    //  - si nasconde quando il globo è pronto, NON aspettando galleria/quiz/API;
+    //  - timeout massimo di sicurezza (5 s) che chiude il loader comunque;
+    //  - ogni init asincrona in try/catch: nessun percorso lascia il loader aperto.
     this.loader = el('div', 'ex-loader', t('loading'));
     c.appendChild(this.loader);
+  }
+
+  // Nasconde il loader in modo idempotente: può essere chiamato più volte.
+  _finishLoading() {
+    if (this._loaderDone) return;
+    this._loaderDone = true;
+    if (this._loaderTimer) { clearTimeout(this._loaderTimer); this._loaderTimer = null; }
+    if (this.loader) this.loader.style.display = 'none';
+  }
+
+  // Timeout massimo di sicurezza: qualunque cosa succeda (texture in pendendo,
+  // rete assente, promise mai risolta) il loader sparisce dopo LOADER_MAX_MS.
+  _armLoaderTimeout() {
+    const LOADER_MAX_MS = 5000;
+    if (this._loaderTimer) clearTimeout(this._loaderTimer);
+    this._loaderTimer = setTimeout(() => {
+      if (!this._loaderDone) console.warn('[Explore] loader: timeout di sicurezza, nascondo comunque');
+      this._finishLoading();
+    }, LOADER_MAX_MS);
   }
 
   // ---------------- Scena ----------------
@@ -167,27 +212,55 @@ export class MoonViewer {
     this.moonGroup = new THREE.Group();
     this.scene.add(this.moonGroup);
 
-    // Superficie
+    // Superficie — il loader si chiude quando il globo è pronto (texture 2k OK)
+    // oppure, in caso di fallimento, comunque: niente attesa della 8k né di altro.
     const texLoader = new THREE.TextureLoader();
-    const onError = () => { this.loader.textContent = '⚠ ' + (this.lang === 'en' ? 'Moon texture not found' : 'Texture della Luna non trovata'); };
-    const onLoad = () => { this.loader.style.display = 'none'; };
-    texLoader.load(this.body.lowTexture,
-      tex => {
+    let surfaceReady = false;
+    const markSurfaceReady = () => {
+      if (surfaceReady) return;
+      surfaceReady = true;
+      this._finishLoading(); // nasconde il loader appena il globo è pronto
+    };
+    const onError = () => {
+      console.warn('[Explore] texture Luna non disponibile: mostro il globo grigio');
+      // messaggio discreto al posto del loader: non è più "Carico…"
+      if (this.loader && !this._loaderDone) {
+        this.loader.textContent = '⚠ ' + (this.lang === 'en' ? 'Moon texture not found — showing plain globe' : 'Texture della Luna non trovata — globo in tinta unita');
+        this.loader.classList.add('ex-loader-warn');
+      }
+      markSurfaceReady(); // il globo colorato è comunque usabile
+      setTimeout(() => this._finishLoading(), 2500); // sparisce dopo 2,5 s
+    };
+    const onLoad2k = tex => {
+      try {
         tex.colorSpace = THREE.SRGBColorSpace;
         if (this.surfaceMesh) {
           this.surfaceMesh.material.map = tex;
           this.surfaceMesh.material.needsUpdate = true;
         }
-        // via di raffinamento a 8k
+        this._baseTexture = tex; // per la vista "colore reale"
+      } catch (e) { console.warn('[Explore] applicazione texture 2k fallita:', e); }
+      markSurfaceReady();
+      // raffinamento a 8k in background: NON blocca il loader
+      try {
         texLoader.load(this.body.texture, tex8 => {
-          tex8.colorSpace = THREE.SRGBColorSpace;
-          if (this.surfaceMesh) {
-            this.surfaceMesh.material.map = tex8;
-            this.surfaceMesh.material.needsUpdate = true;
-          }
+          try {
+            tex8.colorSpace = THREE.SRGBColorSpace;
+            if (this.surfaceMesh) {
+              this.surfaceMesh.material.map = tex8;
+              this.surfaceMesh.material.needsUpdate = true;
+            }
+            this._baseTexture = tex8;
+          } catch (e) { console.warn('[Explore] applicazione texture 8k fallita:', e); }
         }, undefined, () => {});
-      },
-      undefined, onError);
+      } catch (e) { console.warn('[Explore] caricamento texture 8k fallito:', e); }
+    };
+    try {
+      texLoader.load(this.body.lowTexture, onLoad2k, undefined, onError);
+    } catch (e) {
+      console.warn('[Explore] TextureLoader.load lanciato:', e);
+      onError();
+    }
     this.surfaceMesh = new THREE.Mesh(
       new THREE.SphereGeometry(R, 96, 96),
       new THREE.MeshStandardMaterial({ color: 0xbfbfbf, roughness: 1, metalness: 0 })
@@ -477,6 +550,30 @@ export class MoonViewer {
     this.renderer.setSize(w, h);
   }
 
+  // Vista superficie: colore reale (texture NASA) o mappa (colormap procedurale).
+  // getTexture() viene chiamato in modalità lazy solo al primo switch su "mappa".
+  setSurfaceView(view, getTexture) {
+    if (!this.surfaceMesh) return;
+    const mat = this.surfaceMesh.material;
+    if (view === 'map') {
+      try {
+        const tex = getTexture && getTexture();
+        if (tex) { mat.map = tex; mat.color.set(0xffffff); }
+      } catch (e) { console.warn('[Explore] texture mappa non disponibile:', e); }
+    } else {
+      mat.map = this._baseTexture || null; // torna alla texture NASA
+      mat.color.set(mat.map ? 0xffffff : 0xbfbfbf);
+    }
+    mat.needsUpdate = true;
+  }
+
+  // Texture da canvas (colormap procedurale)
+  makeCanvasTexture(canvas) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   // ---------------- Ciclo ----------------
   start() {
     if (this.running) return;
@@ -509,6 +606,7 @@ export class MoonViewer {
   }
 
   dispose() {
+    this._finishLoading();
     this.stop();
     window.removeEventListener('resize', this._onResize);
     if (this._ro) { this._ro.disconnect(); this._ro = null; }

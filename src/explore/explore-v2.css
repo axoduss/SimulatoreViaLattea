@@ -1,0 +1,271 @@
+
+		/* ============================================================
+		   ESPLORAZIONE v2 — funzioni scientifiche (tour a capitoli,
+		   vista mappa, concept map, accordion, ricerca, caption)
+		   ============================================================ */
+
+		/* loader avviso (texture non trovata) */
+		.ex-loader-warn { color: #f0b45a; }
+
+		/* caption sotto il globo */
+		.ex-caption {
+			position: absolute;
+			bottom: 8px;
+			left: 16px;
+			font-size: 10px;
+			letter-spacing: 0.5px;
+			color: var(--text-secondary);
+			z-index: 12;
+			opacity: 0.85;
+		}
+
+		/* toggle vista colore reale / mappa */
+		.ex-view-toggle {
+			position: absolute;
+			top: 16px;
+			left: 50%;
+			transform: translateX(-50%);
+			margin-top: 40px;
+			display: flex;
+			gap: 4px;
+			z-index: 15;
+			background: var(--glass);
+			backdrop-filter: blur(16px);
+			border: 1px solid var(--border);
+			border-radius: 16px;
+			padding: 3px;
+		}
+
+		/* ricerca in alto */
+		.ex-search {
+			position: absolute;
+			top: 16px;
+			right: 16px;
+			width: 240px;
+			z-index: 16;
+			display: flex;
+			flex-direction: column;
+			gap: 6px;
+		}
+
+		.ex-search-input {
+			background: var(--glass);
+			backdrop-filter: blur(16px);
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			color: var(--text-primary);
+			font-family: inherit;
+			font-size: 12px;
+			padding: 8px 12px;
+			outline: none;
+		}
+
+		.ex-search-input:focus { border-color: var(--border-hover); }
+
+		.ex-search-results {
+			background: var(--glass-solid);
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			overflow: hidden;
+			max-height: 220px;
+			overflow-y: auto;
+		}
+
+		.ex-search-row {
+			display: block;
+			width: 100%;
+			text-align: left;
+			background: transparent;
+			border: none;
+			color: var(--text-primary);
+			font-family: inherit;
+			font-size: 12px;
+			padding: 8px 12px;
+			cursor: pointer;
+		}
+
+		.ex-search-row:hover { background: var(--accent-dim); color: var(--accent-bright); }
+		.ex-search-none { color: var(--text-secondary); cursor: default; }
+
+		/* sidebar accordion */
+		.ex-accordion { margin-bottom: 14px; }
+
+		.ex-acc-section {
+			border: 1px solid var(--border);
+			border-radius: 10px;
+			margin-bottom: 8px;
+			background: var(--glass);
+			overflow: hidden;
+		}
+
+		.ex-acc-head {
+			display: block;
+			width: 100%;
+			text-align: left;
+			background: transparent;
+			border: none;
+			color: var(--accent);
+			font-family: inherit;
+			font-size: 11px;
+			font-weight: 600;
+			text-transform: uppercase;
+			letter-spacing: 1.2px;
+			padding: 12px 14px;
+			cursor: pointer;
+		}
+
+		.ex-acc-head:hover { background: var(--accent-dim); }
+		.ex-acc-head.open { color: var(--accent-bright); }
+
+		.ex-acc-chevron {
+			display: inline-block;
+			width: 14px;
+			transition: transform 0.15s;
+		}
+
+		.ex-acc-body {
+			padding: 0 14px 12px;
+			font-size: 12.5px;
+		}
+
+		.ex-acc-layer-row { margin-bottom: 10px; }
+
+		.ex-layer-switch {
+			background: var(--accent-dim);
+			border: 1px solid var(--border-hover);
+			color: var(--accent-bright);
+			font-family: inherit;
+			font-size: 11.5px;
+			padding: 6px 10px;
+			border-radius: 8px;
+			cursor: pointer;
+		}
+
+		/* tour a capitoli */
+		.ex-chapter-overlay {
+			position: absolute;
+			inset: 0;
+			z-index: 18;
+			display: flex;
+			align-items: flex-end;
+			justify-content: center;
+			pointer-events: none;
+			padding-bottom: 60px;
+		}
+
+		.ex-chapter-box {
+			pointer-events: auto;
+			width: 560px;
+			max-width: 80vw;
+			background: var(--glass-solid);
+			backdrop-filter: blur(24px);
+			border: 1px solid var(--border-hover);
+			border-radius: 14px;
+			padding: 22px;
+		}
+
+		.ex-chapter-title {
+			font-size: 20px;
+			font-weight: 600;
+			margin-bottom: 10px;
+			color: var(--accent-bright);
+		}
+
+		.ex-chapter-text {
+			font-size: 13px;
+			line-height: 1.6;
+			font-weight: 300;
+			color: var(--text-primary);
+			margin-bottom: 14px;
+		}
+
+		.ex-chapter-timeline {
+			display: flex;
+			gap: 8px;
+			margin-bottom: 12px;
+		}
+
+		.ex-chapter-dot {
+			flex: 1;
+			height: 4px;
+			border: none;
+			border-radius: 2px;
+			background: var(--border);
+			cursor: pointer;
+			transition: background 0.2s;
+		}
+
+		.ex-chapter-dot.done { background: var(--accent); }
+		.ex-chapter-dot.current { background: var(--accent-bright); box-shadow: 0 0 8px var(--accent-glow); }
+
+		/* mappa concettuale */
+		.ex-concept-overlay {
+			position: absolute;
+			inset: 0;
+			z-index: 19;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: 20px;
+			background: rgba(3, 8, 16, 0.82);
+			backdrop-filter: blur(8px);
+		}
+
+		.ex-concept-title {
+			font-size: 15px;
+			font-weight: 600;
+			color: var(--accent-bright);
+		}
+
+		.ex-concept-map {
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: center;
+			gap: 14px;
+			max-width: 70vw;
+		}
+
+		.ex-concept-node {
+			background: var(--glass);
+			border: 1px solid var(--border);
+			border-radius: 12px;
+			color: var(--text-primary);
+			font-family: inherit;
+			font-size: 13px;
+			font-weight: 500;
+			padding: 14px 20px;
+			cursor: pointer;
+			transition: all 0.2s;
+		}
+
+		.ex-concept-node:hover { border-color: var(--border-hover); background: var(--accent-dim); }
+
+		.ex-concept-node.selected {
+			border-color: var(--accent-bright);
+			background: var(--accent-dim);
+			color: var(--accent-bright);
+			box-shadow: 0 0 14px var(--accent-glow);
+		}
+
+		.ex-concept-detail {
+			width: 520px;
+			max-width: 80vw;
+			min-height: 120px;
+			background: var(--glass-solid);
+			border: 1px solid var(--border-hover);
+			border-radius: 12px;
+			padding: 18px;
+		}
+
+		.ex-concept-data { color: var(--text-secondary); font-size: 11.5px; }
+
+		.ex-concept-related { font-size: 11.5px; margin-top: 8px; }
+
+		.ex-concept-close { position: absolute; top: 60px; right: 24px; }
+
+		@media (max-width: 760px) {
+			.ex-search { width: 150px; }
+			.ex-concept-map { max-width: 92vw; }
+			.ex-concept-detail { width: 92vw; }
+		}
