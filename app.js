@@ -1520,6 +1520,7 @@
 		// === GUIDA TURISTICA AI ===
 		const staticDescriptions = {
 		  'Sole': 'La stella al centro del Sistema Solare: contiene il 99,8% della massa totale del sistema.',
+		  'Cometa di Halley': 'La cometa più famosa: periodo 75,3 anni, ultimo perielio nel 1986, prossimo nel 2061. Lontana dal Sole è un nucleo spento; avvicinandosi sviluppa chioma e due code.',
 		  'Mercurio': 'Il pianeta più piccolo e più vicino al Sole, con enormi escursioni termiche.',
 		  'Venere': 'Avvolto da una densa atmosfera di CO₂, è il pianeta più caldo del Sistema Solare.',
 		  'Terra': 'L\'unico pianeta conosciuto ad ospitare la vita, con acqua liquida in superficie.',
@@ -1759,6 +1760,8 @@
 				}
 			} else if (obj.type === 'deepsky') {
 				offsetDist = 50;
+			} else if (obj.type === 'comet') {
+				offsetDist = 0.35;
 			}
 			offsetDist = Math.max(offsetDist, 0.00003);
 			controls.minDistance = Math.max(offsetDist * 0.1, 0.0001);
@@ -2371,6 +2374,14 @@
         }
         makeBodyLabel('Sole', sun);
         planets.forEach(pl => makeBodyLabel(pl.name, pl.mesh));
+        makeBodyLabel('Halley', halley.group);
+        searchableObjects.push({
+            name: 'Cometa di Halley',
+            aliases: ['halley', 'cometa', 'cometa di halley', '1p/halley'],
+            icon: '☄️',
+            type: 'comet',
+            getPosition: () => halley.group.position.clone()
+        });
 
         function animate() {
             requestAnimationFrame(animate);
