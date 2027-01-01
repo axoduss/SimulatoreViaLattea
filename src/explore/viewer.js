@@ -289,8 +289,8 @@ export class MoonViewer{
     this._title(field(this.body.surfaceTitle)||(this.lang==='en'?'Below the horizon':'Sotto l’orizzonte'),
       field(this.body.surfaceSubtitle)||(this.lang==='en'?'Black sky, sharp shadows and regolith underfoot.':'Cielo nero, ombre nette e regolite sotto i piedi.'));
     const pano=el('div','exh-panorama');
-    pano.style.backgroundImage=`linear-gradient(rgba(0,0,0,.08),rgba(0,0,0,.38)),url("${this.body.texture}")`;
-    pano.innerHTML=`<span class="exh-panorama-label">${esc(field(this.body.name))}</span>`;
+    pano.innerHTML=`<div class="exh-flyover"></div><span class="exh-panorama-label">${esc(field(this.body.name))}</span>`;
+    pano.querySelector('.exh-flyover').style.backgroundImage=`url("${this.body.texture}")`;
     this.panel.appendChild(pano);
     this.panel.appendChild(this.galleryHost);
   }
