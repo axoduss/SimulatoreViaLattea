@@ -5,6 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { field } from './i18n.js';
 import { physicsRows } from './panels.js';
 import { AI } from './ai-shared.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const el=(tag,cls,html)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(html!=null)n.innerHTML=html;return n;};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -70,6 +72,7 @@ export class MoonViewer{
     this.panel=el('section','exh-panel');this.panel.hidden=true;c.appendChild(this.panel);
     this.detail=el('aside','exh-detail');this.detail.hidden=true;c.appendChild(this.detail);
     this.tourBox=el('div','exh-tour-box');this.tourBox.hidden=true;c.appendChild(this.tourBox);
+    this.modelModal=el('div','exh-model-modal');this.modelModal.hidden=true;c.appendChild(this.modelModal);
     this.scrub=el('div','exh-scrub',`<label>${this.lang==='en'?'Phase / sunlight':'Fase / luce solare'}</label><input type="range" min="0" max="100" value="18"><span>18%</span>`);
     c.appendChild(this.scrub);
   }
@@ -161,8 +164,61 @@ export class MoonViewer{
     this.detail.innerHTML=`<button class="exh-detail-close">×</button><h3>${esc(title)}</h3>
       ${kind==='missions'?`<div class="exh-meta">${item.year} · ${item.status==='future'?(this.lang==='en'?'Planned':'Programmata'):(this.lang==='en'?'Completed':'Completata')}</div>`:''}
       <p>${esc(text)}</p>${sourceLink(item.source,this.lang==='en'?'Source':'Fonte')}
+      ${kind==='missions'&&this._modelFor(item)?`<button class="exh-model-open">🧩 ${this.lang==='en'?'3D model':'Modello 3D'}</button>`:''}
       ${item.model3d?`<p class="exh-model-note">${this.lang==='en'?'3D model available in a future phase.':'Modello 3D previsto in una fase successiva.'}</p>`:''}`;
-    this.detail.querySelector('button').addEventListener('click',()=>this.detail.hidden=true);
+    this.detail.querySelector('.exh-detail-close').addEventListener('click',()=>this.detail.hidden=true);
+    this.detail.querySelector('.exh-model-open')?.addEventListener('click',()=>this.openModel(item));
+  }
+  _modelFor(item){
+    const map={
+      apollo11:'apollo-lunar-module.glb',apollo12:'apollo-lunar-module.glb',apollo14:'apollo-lunar-module.glb',
+      apollo15:'apollo-lunar-module.glb',apollo16:'apollo-lunar-module.glb',apollo17:'apollo-lunar-module.glb'
+    };
+    const file=item.model3d?.url||map[item.id];
+    return file?{url:file.startsWith('models/')||file.includes('/')?file:`models/${file}`,
+      credit:item.model3d?.credit||'NASA 3D Resources',license:item.model3d?.license||'Free and without copyright (NASA)'}:null;
+  }
+  async openModel(item){
+    const model=this._modelFor(item);if(!model)return;
+    this.modelModal.hidden=false;
+    this.modelModal.innerHTML=`<div class="exh-model-card">
+      <button class="exh-model-close">×</button>
+      <div class="exh-model-view"><div class="exh-model-loading">Caricamento modello…</div></div>
+      <aside class="exh-model-info"><div class="exh-meta">${item.year} · ${item.status==='future'?'Programmata':'Completata'}</div>
+      <h3>${esc(item.name)}</h3><p>${esc(field(item.note))}</p>
+      <h4>Dettagli tecnici</h4><ul>
+      <li>Coordinate sito: ${item.lat}°, ${item.lon}°</li>
+      <li>Modello: ${esc(model.url.split('/').pop())}</li>
+      <li>Credito: ${esc(model.credit)}</li>
+      <li>Licenza: ${esc(model.license)}</li></ul>
+      ${sourceLink(item.source,'Fonte missione')}</aside></div>`;
+    const close=()=>{this.modelModal.hidden=true;this._modelDispose?.();};
+    this.modelModal.querySelector('.exh-model-close').addEventListener('click',close);
+    this.modelModal.addEventListener('pointerdown',e=>{if(e.target===this.modelModal)close();});
+    const host=this.modelModal.querySelector('.exh-model-view');
+    try{
+      const loader=new GLTFLoader();loader.setMeshoptDecoder(MeshoptDecoder);
+      const gltf=await loader.loadAsync(model.url);
+      if(this.modelModal.hidden)return;
+      host.innerHTML='';
+      const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+      renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.appendChild(renderer.domElement);
+      const scene=new THREE.Scene();
+      const camera=new THREE.PerspectiveCamera(40,1,.01,100);camera.position.set(2.6,1.6,3.2);
+      const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;
+      scene.add(new THREE.AmbientLight(0xffffff,.8));
+      const key=new THREE.DirectionalLight(0xffffff,2.4);key.position.set(3,4,2);scene.add(key);
+      const obj=gltf.scene;
+      const box=new THREE.Box3().setFromObject(obj),center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+      const scale=2.2/Math.max(size.x,size.y,size.z);obj.scale.setScalar(scale);
+      obj.position.copy(center.multiplyScalar(-scale));scene.add(obj);
+      const grid=new THREE.GridHelper(3,12,0x33505f,0x1b2b35);grid.position.y=-size.y*scale/2;scene.add(grid);
+      const resize=()=>{const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};
+      resize();let raf;const animate=()=>{raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);};animate();
+      this._modelDispose=()=>{cancelAnimationFrame(raf);controls.dispose();renderer.dispose();};
+    }catch(e){
+      host.innerHTML='<div class="exh-model-loading">Modello non disponibile. Controlla che il file GLB sia nella cartella models/.</div>';
+    }
   }
   _search(){
     const q=this.searchInput.value.trim().toLowerCase();this.searchResults.innerHTML='';
@@ -266,11 +322,37 @@ export class MoonViewer{
   }
   _missions(){
     this._title(this.lang==='en'?'Missions':'Missioni');
+    const catalogue=[
+      ['Apollo Lunar Module','apollo-lunar-module.glb','Luna · missioni Apollo','luna'],
+      ['Lunar Reconnaissance Orbiter','lunar-reconnaissance-orbiter.glb','Luna · orbita lunare dal 2009','luna'],
+      ['Curiosity','curiosity.glb','Marte · rover','marte'],
+      ['Perseverance','perseverance.glb','Marte · rover','marte'],
+      ['Opportunity','opportunity.glb','Marte · rover','marte'],
+      ['Viking Lander','viking-lander.glb','Marte · lander','marte'],
+      ['Cassini-Huygens','cassini-huygens.glb','Saturno · sonda','saturno'],
+      ['Rosetta','rosetta.glb','Cometa 67P · sonda ESA','67p'],
+      ['Hubble','hubble.glb','Orbita terrestre · telescopio','terra'],
+      ['Juno','juno.glb','Giove · sonda','giove'],
+      ['Dawn','dawn.glb','Vesta e Cerere · sonda','cerere'],
+      ['OSIRIS-REx','osiris-rex.glb','Asteroide Bennu · sonda','bennu'],
+      ['Parker Solar Probe','parker-solar-probe.glb','Sole · sonda','sole'],
+      ['Voyager','voyager.glb','Spazio interstellare · sonda','interstellare']
+    ];
+    const catTitle=el('h3',null,this.lang==='en'?'3D model catalogue':'Catalogo modelli 3D');
+    const cat=el('div','exh-model-catalogue');
+    catalogue.filter(([,,,bodyId])=>bodyId===this.body.id).forEach(([name,file,desc])=>{
+      const b=el('button','exh-model-card',`<b>${esc(name)}</b><small>${esc(desc)}</small>`);
+      b.addEventListener('click',()=>this.openModel({name,year:'—',status:'past',lat:0,lon:0,
+        note:{it:desc,en:desc},source:'https://github.com/nasa/NASA-3D-Resources',
+        model3d:{url:`models/${file}`,credit:'NASA 3D Resources',license:'Free and without copyright (NASA)'}}));
+      cat.appendChild(b);
+    });
+    this.panel.append(catTitle,cat);
     const list=el('div','exh-missions');
     [...(this.body.missions||[])].sort((a,b)=>a.year-b.year).forEach(m=>{
       const b=el('button','exh-mission',`<b>${m.year}</b><span>${esc(m.name)}</span><small>${m.status==='future'?(this.lang==='en'?'Planned':'Programmata'):''}</small>`);
       b.addEventListener('click',()=>{list.querySelectorAll('.exh-mission').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');this.selectItem(m,'missions');});list.appendChild(b);
-    });this.panel.appendChild(list);
+    });this.panel.insertAdjacentHTML('beforeend',`<h3>${this.lang==='en'?'Mission timeline':'Timeline missioni'}</h3>`);this.panel.appendChild(list);
   }
   _expert(){
     this._title(this.lang==='en'?'Ask the expert':'Chiedi all’esperto');
