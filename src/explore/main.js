@@ -5,11 +5,9 @@
 // ============================================================
 import { ExploreModule } from './ExploreModule.js';
 import * as lunaData from './data/luna.js';
+import * as marteData from './data/marte.js';
 
 ExploreModule.registerBody('luna', lunaData);
-
-// Altri corpi: aggiungere qui la riga dopo aver creato il file dati,
-// es.  import * as marteData from './data/marte.js';
-//      ExploreModule.registerBody('marte', marteData);
+ExploreModule.registerBody('marte', marteData);
 
 window.__exploreModule = ExploreModule;

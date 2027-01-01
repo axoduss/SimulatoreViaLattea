@@ -274,8 +274,8 @@ export class MoonViewer{
       <p>${esc(field(this.body.intro)||(this.lang==='en'?'Rotate the globe and move through the exhibit.':'Ruota il globo e attraversa la mostra: superficie, sistema, dati, atlante, missioni ed esperto.'))}</p>`;
   }
   _surface(){
-    this._title(this.lang==='en'?'Below the horizon':'Sotto l’orizzonte',
-      this.lang==='en'?'Black sky, sharp shadows and regolith underfoot.':'Cielo nero, ombre nette e regolite sotto i piedi.');
+    this._title(field(this.body.surfaceTitle)||(this.lang==='en'?'Below the horizon':'Sotto l’orizzonte'),
+      field(this.body.surfaceSubtitle)||(this.lang==='en'?'Black sky, sharp shadows and regolith underfoot.':'Cielo nero, ombre nette e regolite sotto i piedi.'));
     this.panel.insertAdjacentHTML('beforeend','<div class="exh-panorama"><div class="exh-earth"></div><div class="exh-horizon"></div></div>');
     this.panel.appendChild(this.galleryHost);
   }
@@ -323,28 +323,18 @@ export class MoonViewer{
   _missions(){
     this._title(this.lang==='en'?'Missions':'Missioni');
     const catalogue=[
-      ['Apollo Lunar Module','apollo-lunar-module.glb','Luna · missioni Apollo','luna'],
-      ['Lunar Reconnaissance Orbiter','lunar-reconnaissance-orbiter.glb','Luna · orbita lunare dal 2009','luna'],
-      ['Curiosity','curiosity.glb','Marte · rover','marte'],
-      ['Perseverance','perseverance.glb','Marte · rover','marte'],
-      ['Opportunity','opportunity.glb','Marte · rover','marte'],
-      ['Viking Lander','viking-lander.glb','Marte · lander','marte'],
-      ['Cassini-Huygens','cassini-huygens.glb','Saturno · sonda','saturno'],
-      ['Rosetta','rosetta.glb','Cometa 67P · sonda ESA','67p'],
-      ['Hubble','hubble.glb','Orbita terrestre · telescopio','terra'],
-      ['Juno','juno.glb','Giove · sonda','giove'],
-      ['Dawn','dawn.glb','Vesta e Cerere · sonda','cerere'],
-      ['OSIRIS-REx','osiris-rex.glb','Asteroide Bennu · sonda','bennu'],
-      ['Parker Solar Probe','parker-solar-probe.glb','Sole · sonda','sole'],
-      ['Voyager','voyager.glb','Spazio interstellare · sonda','interstellare']
-    ];
+      ...(this.body.models||[]),
+      ...(this.body.missions||[]).filter(m=>m.model3d).map(m=>({
+        name:m.name.replace(/ \(.*\)$/,''), short:m.model3d.short, file:m.model3d.url.replace('models/',''),
+        desc:field(m.note), source:m.source, credit:m.model3d.credit, license:m.model3d.license}))
+    ].filter((v,i,a)=>a.findIndex(x=>x.file===v.file)===i);
     const catTitle=el('h3',null,this.lang==='en'?'3D model catalogue':'Catalogo modelli 3D');
     const cat=el('div','exh-model-catalogue');
-    catalogue.filter(([,,,bodyId])=>bodyId===this.body.id).forEach(([name,file,desc])=>{
-      const short=name==='Apollo Lunar Module'?'LM':name==='Lunar Reconnaissance Orbiter'?'LRO':name;const b=el('button','exh-model-tile',`<b>${esc(short)}</b><small>${esc(name)}</small>`);b.title=`${name} — ${desc}`;b.style.cssText='width:96px;height:96px;flex:0 0 96px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;vertical-align:top;margin:0 10px 10px 0;box-sizing:border-box;';
+    catalogue.forEach(({name,file,desc,short:shortName,source,credit,license})=>{
+      const short=shortName||name.slice(0,3).toUpperCase();const b=el('button','exh-model-tile',`<b>${esc(short)}</b><small>${esc(name)}</small>`);b.title=`${name} — ${desc}`;b.style.cssText='width:96px;height:96px;flex:0 0 96px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;vertical-align:top;margin:0 10px 10px 0;box-sizing:border-box;';
       b.addEventListener('click',()=>this.openModel({name,year:'—',status:'past',lat:0,lon:0,
-        note:{it:desc,en:desc},source:'https://github.com/nasa/NASA-3D-Resources',
-        model3d:{url:`models/${file}`,credit:'NASA 3D Resources',license:'Free and without copyright (NASA)'}}));
+        note:{it:desc,en:desc},source:source||'https://github.com/nasa/NASA-3D-Resources',
+        model3d:{url:`models/${file}`,credit:credit||'NASA 3D Resources',license:license||'Free and without copyright (NASA)'}}));
       cat.appendChild(b);
     });
     this.panel.append(catTitle,cat);

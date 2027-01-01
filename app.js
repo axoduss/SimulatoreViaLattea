@@ -1388,8 +1388,8 @@
 				// === ESPLORAZIONE DIDATTICA: bottone modulare, aperto via window.__exploreModule ===
 				const exploreBtn = document.getElementById('info-explore-btn');
 				if (exploreBtn) {
-					const bodyId = { 'Luna': 'luna' }[obj.name]; // mappa nome simulatore -> id modulo explore
-					if (bodyId && window.__exploreModule && typeof window.__exploreModule.open === 'function') {
+					const bodyId = obj.name.toLowerCase(); // id explore = nome corpo in minuscolo
+					if (window.__exploreModule && typeof window.__exploreModule.hasBody === 'function' && window.__exploreModule.hasBody(bodyId)) {
 						exploreBtn.style.display = 'block';
 						exploreBtn.textContent = (Settings.value.language === 'en') ? '🔭 Explore' : '🔭 Esplora';
 						exploreBtn.onclick = () => window.__exploreModule.open(bodyId);

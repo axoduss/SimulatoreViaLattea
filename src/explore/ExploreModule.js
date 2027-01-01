@@ -25,6 +25,10 @@ export const ExploreModule = {
     this.bodies.set(id, dataModule.default || dataModule);
   },
 
+  hasBody(id) {
+    return this.bodies.has(id);
+  },
+
   init() {
     if (this.overlay) return;
     const ov = document.createElement('div');
