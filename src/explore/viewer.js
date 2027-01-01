@@ -90,13 +90,26 @@ export class MoonViewer{
     this.surface.rotation.y=-Math.PI/2;this.globe.add(this.surface);
     // Vista mappa: materiale alternativo generato dai dati altimetrici disponibili
     this.mapMat=new THREE.MeshStandardMaterial({color:0x8a7a5c,roughness:1,wireframe:true});
-    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.internalGroup.rotation.y=Math.PI*0.72;this.globe.add(this.internalGroup);
-    this.wedges=[];
-    (this.body.internal?.layers||[]).forEach((layer,i)=>{
-      const r=layer.radiusFrac,mat=new THREE.MeshStandardMaterial({color:layer.color,roughness:.85,side:THREE.DoubleSide});
-      const main=new THREE.Mesh(new THREE.SphereGeometry(r,72,48,Math.PI*.28,Math.PI*1.72),mat);
-      const wedge=new THREE.Mesh(new THREE.SphereGeometry(r,24,48,0,Math.PI*.28),mat.clone());
-      wedge.userData.layer=layer;this.internalGroup.add(main,wedge);this.wedges.push(wedge);
+    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.internalGroup.rotation.y=-.35;this.globe.add(this.internalGroup);
+    // Cutaway pulito: quarto di sfera rimosso + facce di sezione piene.
+    // Niente gusci vuoti o spicchi separati, che sembravano un glitch.
+    const layers=this.body.internal?.layers||[];
+    this.wedgeGroup=new THREE.Group();this.internalGroup.add(this.wedgeGroup);
+    layers.forEach((layer,i)=>{
+      const r=layer.radiusFrac;
+      const inner=layers[i+1]?.radiusFrac||0;
+      const mat=new THREE.MeshStandardMaterial({color:layer.color,roughness:.9,side:THREE.DoubleSide});
+      const shell=new THREE.Mesh(new THREE.SphereGeometry(r,96,64,Math.PI*.25,Math.PI*1.5),mat);
+      this.internalGroup.add(shell);
+      const wedgeShell=new THREE.Mesh(new THREE.SphereGeometry(r,48,64,-Math.PI*.25,Math.PI*.5),mat.clone());
+      this.wedgeGroup.add(wedgeShell);
+      const faceMat=new THREE.MeshStandardMaterial({color:new THREE.Color(layer.color).offsetHSL(0,0,.08),roughness:1,side:THREE.DoubleSide});
+      [Math.PI*.25,Math.PI*1.75].forEach(angle=>{
+        const face=new THREE.Mesh(new THREE.RingGeometry(inner,r,64,1,-Math.PI/2,Math.PI),faceMat);
+        face.rotation.y=angle;this.internalGroup.add(face);
+        const wedgeFace=new THREE.Mesh(new THREE.RingGeometry(inner,r,64,1,-Math.PI/2,Math.PI),faceMat.clone());
+        wedgeFace.rotation.y=angle;this.wedgeGroup.add(wedgeFace);
+      });
     });
     this.openAmount=0;this.openTarget=0;
     this.markerGroup=new THREE.Group();this.globe.add(this.markerGroup);
@@ -121,7 +134,12 @@ export class MoonViewer{
     this.renderer.setSize(w,h);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();}
   _animate(){this.raf=requestAnimationFrame(()=>this._animate());
     this.openAmount+=(this.openTarget-this.openAmount)*.045;
-    this.wedges.forEach((w,i)=>{const a=this.openAmount*(.55+i*.22);w.rotation.y=a;w.position.x=Math.sin(a)*.18;w.position.z=Math.cos(a)*.05;});
+    this.internalGroup.rotation.y=-.35+this.openAmount*.2;
+    if(this.wedgeGroup){
+      const a=this.openAmount;
+      this.wedgeGroup.rotation.y=a*.85;
+      this.wedgeGroup.position.set(Math.sin(a*.85)*.34,0,Math.cos(a*.85)*.34-.34*a);
+    }
     if(this.cameraTarget){this.camera.position.lerp(this.cameraTarget,.045);if(this.camera.position.distanceTo(this.cameraTarget)<.01)this.cameraTarget=null;}
     if(this.pulse.visible){const t=(performance.now()%1400)/1400;this.pulse.scale.setScalar(1+t*2.6);this.pulse.material.opacity=.95*(1-t);this.pulse.lookAt(this.camera.position);}
     this.controls.update();this.renderer.render(this.scene,this.camera);}
