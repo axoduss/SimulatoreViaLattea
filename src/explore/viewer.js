@@ -181,10 +181,10 @@ export class MoonViewer{
   async openModel(item){
     const model=this._modelFor(item);if(!model)return;
     this.modelModal.hidden=false;
-    this.modelModal.innerHTML=`<div class="exh-model-card" style="width:min(1080px,92vw);height:min(680px,86vh);display:grid;grid-template-columns:minmax(0,1fr) 320px;">
+    this.modelModal.innerHTML=`<div class="exh-model-card" style="width:min(1080px,92vw);height:min(680px,86vh);display:grid;grid-template-columns:minmax(0,1fr) 320px;background:#050d12;border:1px solid rgba(255,255,255,.18);box-shadow:0 30px 90px rgba(0,0,0,.65);">
       <button class="exh-model-close">×</button>
-      <div class="exh-model-view"><div class="exh-model-loading">Caricamento modello…</div></div>
-      <aside class="exh-model-info"><div class="exh-meta">${item.year} · ${item.status==='future'?'Programmata':'Completata'}</div>
+      <div class="exh-model-view" style="position:relative;height:100%;min-height:0;background:radial-gradient(circle at 50% 42%,#14232e,#03080c 72%);"><div class="exh-model-loading">Caricamento modello…</div></div>
+      <aside class="exh-model-info" style="padding:28px;overflow:auto;text-align:left;border-left:1px solid rgba(255,255,255,.12);"><div class="exh-meta">${item.year} · ${item.status==='future'?'Programmata':'Completata'}</div>
       <h3>${esc(item.name)}</h3><p>${esc(field(item.note))}</p>
       <h4>Dettagli tecnici</h4><ul>
       <li>Coordinate sito: ${item.lat}°, ${item.lon}°</li>
