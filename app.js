@@ -2383,6 +2383,398 @@
             getPosition: () => halley.group.position.clone()
         });
 
+        // === 6. NUBE DI OORT ===
+        const oortCloud = (() => {
+            const count = 5000;
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                const r = 700 + Math.pow(Math.random(), 1.6) * 900;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                positions.set([
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.cos(phi) * 0.82,
+                    r * Math.sin(phi) * Math.sin(theta)
+                ], i * 3);
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const points = new THREE.Points(geo, new THREE.PointsMaterial({
+                color: 0xaec6de, size: 1.6, sizeAttenuation: true,
+                transparent: true, opacity: 0, depthWrite: false
+            }));
+            scene.add(points);
+            return points;
+        })();
+
+        // === 1. SONDE STORICHE ===
+        const probes = [];
+        function raDecToVec(raHours, decDeg, distAU) {
+            const ra = raHours / 24 * Math.PI * 2;
+            const dec = THREE.MathUtils.degToRad(decDeg);
+            return new THREE.Vector3(
+                Math.cos(dec) * Math.cos(ra), Math.sin(dec), Math.cos(dec) * Math.sin(ra)
+            ).multiplyScalar(distAU * AU_SCALE);
+        }
+        const probeDefs = [
+            { name: 'Voyager 1', icon: '🛰️', fixed: raDecToVec(17.2, 12, 163),
+              desc: 'L’oggetto umano più lontano: oltre 163 UA, nello spazio interstellare dal 2012. Il segnale impiega quasi un giorno ad arrivare.' },
+            { name: 'Voyager 2', icon: '🛰️', fixed: raDecToVec(20.0, -57, 137),
+              desc: 'Unica sonda ad aver visitato tutti e quattro i giganti gassosi. Nello spazio interstellare dal 2018, a circa 137 UA.' },
+            { name: 'New Horizons', icon: '🛰️', fixed: raDecToVec(19.9, -20, 62),
+              desc: 'Ha sorvolato Plutone nel 2015 e Arrokoth nel 2019. Ora esplora la fascia di Kuiper a circa 62 UA.' },
+            { name: 'Parker Solar Probe', icon: '☀️', orbit: { aAU: 0.39, e: 0.88, periodDays: 88 },
+              desc: 'La sonda più veloce mai costruita: sfiora il Sole a 6,2 milioni di km dalla superficie, dentro la corona.' },
+            { name: 'Juno', icon: '🛰️', parent: 'Giove', offsetAU: 0.004,
+              desc: 'In orbita polare attorno a Giove dal 2016: studia l’interno, il campo magnetico e le aurore del gigante.' },
+            { name: 'James Webb', icon: '🔭', parent: 'Terra', antiSunAU: 0.01,
+              desc: 'Telescopio infrarosso nel punto di Lagrange L2, a 1,5 milioni di km dalla Terra in direzione opposta al Sole.' },
+            { name: 'Perseverance', icon: '🤖', parent: 'Marte', offsetAU: 0.0002,
+              desc: 'Rover NASA nel cratere Jezero dal 2021: cerca tracce di vita passata e raccoglie campioni di roccia.' }
+        ];
+        probeDefs.forEach(def => {
+            const group = new THREE.Group();
+            const marker = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: makeGlowTexture(), color: 0x7fd4ff, transparent: true,
+                blending: THREE.AdditiveBlending, opacity: 0.28, depthWrite: false
+            }));
+            marker.scale.set(0.55, 0.55, 1);
+            group.add(marker);
+            // Modello procedurale: bus dorato, parabola, generatore RTG
+            const gold = new THREE.MeshStandardMaterial({ color: 0xc9962e, metalness: 0.85, roughness: 0.35 });
+            const white = new THREE.MeshStandardMaterial({ color: 0xe8ecf2, metalness: 0.25, roughness: 0.5 });
+            const dark = new THREE.MeshStandardMaterial({ color: 0x3a4048, metalness: 0.6, roughness: 0.5 });
+            const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.07, 10), gold);
+            group.add(bus);
+            const dish = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.07, 32, 1, true), white);
+            dish.material = white.clone(); dish.material.side = THREE.DoubleSide;
+            dish.position.y = 0.09; dish.rotation.x = Math.PI;
+            group.add(dish);
+            const feed = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.14, 6), dark);
+            feed.position.y = 0.1;
+            group.add(feed);
+            const rtg = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 10), dark);
+            rtg.position.set(0.16, -0.05, 0); rtg.rotation.z = 1.1;
+            group.add(rtg);
+            const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.3, 6), dark);
+            boom.position.set(-0.15, 0.02, 0); boom.rotation.z = Math.PI / 2.3;
+            group.add(boom);
+            group.rotation.set(0.5, 0.7, 0.2);
+            if (def.fixed) group.position.copy(def.fixed);
+            scene.add(group);
+            const probe = { ...def, group };
+            probes.push(probe);
+            makeBodyLabel(def.name, group);
+            searchableObjects.push({
+                name: def.name,
+                aliases: [def.name.toLowerCase(), 'sonda ' + def.name.toLowerCase()],
+                icon: def.icon, type: 'probe',
+                getPosition: () => group.position.clone()
+            });
+            staticDescriptions[def.name] = def.desc;
+        });
+
+        // === PANNELLO: EVENTI + VISTA SUPERFICIE ===
+        const extraPanel = document.createElement('div');
+        extraPanel.style.cssText = 'position:fixed;right:16px;top:76px;z-index:40;display:flex;flex-direction:column;gap:8px;align-items:flex-end;font-family:system-ui,sans-serif';
+        extraPanel.innerHTML = `
+            <div style="display:flex;gap:8px">
+                <button id="events-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">📅 Prossimi eventi</button>
+                <button id="surface-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">👁️ Dalla superficie</button>
+            </div>
+            <div style="display:flex;gap:8px">
+                <button id="compare-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">⚖️ Confronta</button>
+                <button id="exo-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">🌌 Esopianeti</button>
+                <button id="photo-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">📷 Foto</button>
+            </div>
+            <div id="photo-bar" style="display:none;background:rgba(8,12,22,.92);border:1px solid rgba(140,180,220,.3);border-radius:14px;padding:12px;color:#dce8f5;font-size:13px;align-items:center;gap:10px">
+                <span>Focale</span>
+                <input id="photo-focal" type="range" min="18" max="120" value="45" style="width:130px">
+                <span id="photo-focal-val">45mm</span>
+                <button id="photo-capture" style="background:#2a6db0;color:#fff;border:none;border-radius:999px;padding:7px 14px;cursor:pointer">Scatta PNG</button>
+                <button id="photo-exit" style="background:none;color:#dce8f5;border:1px solid rgba(140,180,220,.4);border-radius:999px;padding:7px 12px;cursor:pointer">Esci</button>
+            </div>
+            <div id="events-list" style="display:none;max-width:340px;background:rgba(8,12,22,.92);border:1px solid rgba(140,180,220,.3);border-radius:14px;padding:12px;color:#dce8f5;font-size:13px"></div>
+            <div id="surface-list" style="display:none;background:rgba(8,12,22,.92);border:1px solid rgba(140,180,220,.3);border-radius:14px;padding:12px;color:#dce8f5;font-size:13px"></div>`;
+        document.body.appendChild(extraPanel);
+
+        // === 2. EVENTI ASTRONOMICI ===
+        const KNOWN_ECLIPSES = [
+            ['2027-02-06', 'Eclissi solare anulare'], ['2027-02-20', 'Eclissi lunare penombrale'],
+            ['2027-07-18', 'Eclissi lunare penombrale'], ['2027-08-02', 'Eclissi solare totale (Lussor)'],
+            ['2027-08-17', 'Eclissi lunare penombrale'], ['2028-01-12', 'Eclissi lunare parziale'],
+            ['2028-01-26', 'Eclissi solare anulare'], ['2028-07-06', 'Eclissi lunare parziale'],
+            ['2028-07-22', 'Eclissi solare totale'], ['2028-12-31', 'Eclissi lunare totale'],
+            ['2029-01-14', 'Eclissi solare parziale'], ['2029-06-12', 'Eclissi solare parziale'],
+            ['2029-06-26', 'Eclissi lunare totale'], ['2029-12-05', 'Eclissi solare parziale'],
+            ['2029-12-20', 'Eclissi lunare totale'], ['2030-06-01', 'Eclissi solare anulare'],
+            ['2030-06-15', 'Eclissi lunare parziale'], ['2030-11-25', 'Eclissi solare totale'],
+            ['2030-12-09', 'Eclissi lunare penombrale']
+        ];
+        function computeEvents() {
+            const now = new Date(SIM_START_DATE.getTime() + simulatedDays * 86400000);
+            const events = KNOWN_ECLIPSES
+                .map(([d, label]) => ({ date: new Date(d + 'T12:00:00Z'), label }))
+                .filter(e => e.date > now);
+            const terra = planets.find(pl => pl.name === 'Terra');
+            const startDays = daysFromJ2000 + simulatedDays;
+            ['Marte', 'Giove', 'Saturno', 'Urano', 'Nettuno'].forEach(name => {
+                const planet = planets.find(pl => pl.name === name);
+                if (!planet || !terra) return;
+                let prev = null;
+                for (let d = 0; d <= 1200; d += 2) {
+                    const pe = keplerPosition(terra, startDays + d);
+                    const pp = keplerPosition(planet, startDays + d);
+                    const diff = Math.atan2(pp.z, pp.x) - Math.atan2(pe.z, pe.x);
+                    const cosDiff = Math.cos(diff);
+                    if (prev !== null && prev < 0.999 && cosDiff >= 0.999) {
+                        events.push({
+                            date: new Date(now.getTime() + d * 86400000),
+                            label: 'Opposizione di ' + name + ' (massima visibilità)'
+                        });
+                        break;
+                    }
+                    prev = cosDiff;
+                }
+            });
+            return events.sort((a, b) => a.date - b.date).slice(0, 10);
+        }
+        const eventsList = extraPanel.querySelector('#events-list');
+        extraPanel.querySelector('#events-btn').addEventListener('click', () => {
+            const open = eventsList.style.display !== 'none';
+            eventsList.style.display = open ? 'none' : 'block';
+            extraPanel.querySelector('#surface-list').style.display = 'none';
+            if (open) return;
+            eventsList.innerHTML = '<div style="font-weight:600;margin-bottom:8px">Prossimi eventi</div>' +
+                computeEvents().map(e => {
+                    const days = Math.round((e.date - SIM_START_DATE) / 86400000);
+                    return `<button data-days="${days}" style="display:block;width:100%;text-align:left;background:none;border:none;color:#dce8f5;padding:6px 4px;cursor:pointer;font-size:13px">
+                        <span style="color:#8fc3ee">${e.date.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })}</span> · ${e.label}</button>`;
+                }).join('') +
+                '<div style="opacity:.65;margin-top:8px;font-size:12px">Tocca un evento per saltare a quella data.</div>';
+            eventsList.querySelectorAll('button[data-days]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    simulatedDays = parseFloat(btn.dataset.days);
+                    eventsList.style.display = 'none';
+                });
+            });
+        });
+
+        // === 3. VISTA DALLA SUPERFICIE ===
+        let surfaceBody = null;
+        const surfaceList = extraPanel.querySelector('#surface-list');
+        extraPanel.querySelector('#surface-btn').addEventListener('click', () => {
+            if (surfaceBody) { exitSurfaceView(); return; }
+            const open = surfaceList.style.display !== 'none';
+            surfaceList.style.display = open ? 'none' : 'block';
+            eventsList.style.display = 'none';
+            if (open) return;
+            surfaceList.innerHTML = '<div style="font-weight:600;margin-bottom:8px">Guarda il cielo da…</div>' +
+                ['Luna', 'Marte', 'Terra', 'Titano'].map(name =>
+                    `<button data-body="${name}" style="display:block;width:100%;text-align:left;background:none;border:none;color:#dce8f5;padding:6px 4px;cursor:pointer;font-size:13px">${name}</button>`
+                ).join('');
+            surfaceList.querySelectorAll('button[data-body]').forEach(btn => {
+                btn.addEventListener('click', () => enterSurfaceView(btn.dataset.body));
+            });
+        });
+        function enterSurfaceView(name) {
+            const sat = satellites.find(s2 => s2.name === name);
+            const planet = planets.find(pl => pl.name === name);
+            const target = sat || planet;
+            if (!target) return;
+            surfaceBody = { name, mesh: target.mesh, realRadius: target.realRadius };
+            surfaceList.style.display = 'none';
+            extraPanel.querySelector('#surface-btn').textContent = '✕ Esci dalla superficie (' + name + ')';
+            controls.enabled = false;
+        }
+        function exitSurfaceView() {
+            surfaceBody = null;
+            controls.enabled = true;
+            extraPanel.querySelector('#surface-btn').textContent = '👁️ Dalla superficie';
+        }
+
+
+        // === MODALE GENERICA ===
+        const modal = document.createElement('div');
+        modal.style.cssText = 'position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:rgba(2,4,10,.78);font-family:system-ui,sans-serif';
+        modal.innerHTML = `<div style="background:rgba(8,12,22,.97);border:1px solid rgba(140,180,220,.35);border-radius:18px;padding:20px;color:#dce8f5;max-width:min(920px,94vw);max-height:92vh;overflow:auto">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                <div id="modal-title" style="font-size:18px;font-weight:600"></div>
+                <button id="modal-close" style="background:none;border:1px solid rgba(140,180,220,.4);color:#dce8f5;border-radius:999px;padding:6px 12px;cursor:pointer">✕ Chiudi</button>
+            </div>
+            <div id="modal-body"></div>
+        </div>`;
+        document.body.appendChild(modal);
+        let modalAnim = null;
+        function openModal(title, bodyHtml) {
+            modal.querySelector('#modal-title').textContent = title;
+            modal.querySelector('#modal-body').innerHTML = bodyHtml;
+            modal.style.display = 'flex';
+            return modal.querySelector('#modal-body');
+        }
+        function closeModal() {
+            modal.style.display = 'none';
+            if (modalAnim) { cancelAnimationFrame(modalAnim); modalAnim = null; }
+        }
+        modal.querySelector('#modal-close').addEventListener('click', closeModal);
+        modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+
+        // === 5. CONFRONTO DIMENSIONI ===
+        const BODY_RADII_KM = {
+            'Sole': 695700, 'Mercurio': 2439.7, 'Venere': 6051.8, 'Terra': 6371, 'Luna': 1737.4,
+            'Marte': 3389.5, 'Giove': 69911, 'Saturno': 58232, 'Urano': 25362, 'Nettuno': 24622,
+            'Titano': 2574.7, 'Plutone': 1188.3
+        };
+        const BODY_COLORS = {
+            'Sole': '#f5b53f', 'Mercurio': '#b0a89c', 'Venere': '#e8c56d', 'Terra': '#4d8fd6',
+            'Luna': '#c9c9c9', 'Marte': '#c65a35', 'Giove': '#c8a06a', 'Saturno': '#d9bc7f',
+            'Urano': '#9fd8de', 'Nettuno': '#4d6fd6', 'Titano': '#d99a4d', 'Plutone': '#c8a882'
+        };
+        extraPanel.querySelector('#compare-btn').addEventListener('click', () => {
+            const names = Object.keys(BODY_RADII_KM);
+            const options = sel => names.map(n =>
+                `<option ${n === sel ? 'selected' : ''}>${n}</option>`).join('');
+            const body = openModal('Confronto dimensioni (stessa scala)', `
+                <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+                    <select id="cmp-a" style="background:#101a2c;color:#dce8f5;border:1px solid rgba(140,180,220,.4);border-radius:8px;padding:7px">${options('Terra')}</select>
+                    <span>contro</span>
+                    <select id="cmp-b" style="background:#101a2c;color:#dce8f5;border:1px solid rgba(140,180,220,.4);border-radius:8px;padding:7px">${options('Giove')}</select>
+                    <span id="cmp-ratio" style="color:#8fc3ee"></span>
+                </div>
+                <canvas id="cmp-canvas" width="860" height="430" style="width:100%;background:#04060c;border-radius:12px"></canvas>
+                <div style="opacity:.65;font-size:12px;margin-top:8px">Diametri reali in scala. Se un corpo è invisibile, è perché è davvero così piccolo rispetto all’altro.</div>`);
+            const draw = () => {
+                const a = body.querySelector('#cmp-a').value;
+                const b = body.querySelector('#cmp-b').value;
+                const ra = BODY_RADII_KM[a], rb = BODY_RADII_KM[b];
+                const ratio = Math.max(ra, rb) / Math.min(ra, rb);
+                body.querySelector('#cmp-ratio').textContent =
+                    `${a} ${Math.round(ra * 2).toLocaleString('it-IT')} km · ${b} ${Math.round(rb * 2).toLocaleString('it-IT')} km · rapporto ${ratio.toFixed(ratio < 10 ? 2 : 1)}× in diametro, ${Math.round(Math.pow(ratio, 3)).toLocaleString('it-IT')}× in volume`;
+                const cv = body.querySelector('#cmp-canvas');
+                const ctx = cv.getContext('2d');
+                ctx.clearRect(0, 0, cv.width, cv.height);
+                const maxR = Math.max(ra, rb);
+                const scale = 185 / maxR;
+                [[a, ra, cv.width * 0.27], [b, rb, cv.width * 0.73]].forEach(([name, r, cx]) => {
+                    const pr = Math.max(r * scale, 1.2);
+                    const grad = ctx.createRadialGradient(cx - pr * 0.35, 215 - pr * 0.35, pr * 0.1, cx, 215, pr);
+                    grad.addColorStop(0, BODY_COLORS[name]);
+                    grad.addColorStop(1, '#0a0e16');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath(); ctx.arc(cx, 215, pr, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#dce8f5'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
+                    ctx.fillText(name, cx, 215 + Math.max(pr, 14) + 28);
+                });
+            };
+            body.querySelector('#cmp-a').addEventListener('change', draw);
+            body.querySelector('#cmp-b').addEventListener('change', draw);
+            draw();
+        });
+
+        // === 7. ESOPIANETI ===
+        const EXO_SYSTEMS = [
+            { name: 'TRAPPIST-1', dist: '39 anni luce', star: '#ff9a5c', starR: 12,
+              desc: 'Sette pianeti rocciosi attorno a una nana rossa: tre nella zona abitabile.',
+              planets: [['b', 0.011, 1.5, '#c98a5c'], ['c', 0.015, 2.4, '#d9a86a'], ['d', 0.021, 4.0, '#7fb069'],
+                        ['e', 0.029, 6.1, '#4d8fd6'], ['f', 0.037, 9.2, '#5aa7c7'], ['g', 0.045, 12.4, '#8a9bb5'], ['h', 0.06, 18.8, '#b5c4d9']] },
+            { name: 'Proxima Centauri', dist: '4,24 anni luce', star: '#ff7a4d', starR: 14,
+              desc: 'La stella più vicina al Sole. Proxima b, roccioso, è nella zona abitabile.',
+              planets: [['d', 0.029, 5.1, '#c98a5c'], ['b', 0.049, 11.2, '#4d8fd6']] },
+            { name: 'Kepler-186', dist: '582 anni luce', star: '#ffb36b', starR: 16,
+              desc: 'Kepler-186f è il primo pianeta di taglia terrestre trovato nella zona abitabile di un’altra stella.',
+              planets: [['b', 0.034, 3.9, '#c98a5c'], ['c', 0.045, 7.3, '#d9a86a'], ['d', 0.06, 13.3, '#b58a5c'],
+                        ['e', 0.078, 22.4, '#8a9bb5'], ['f', 0.11, 129.9, '#4d8fd6']] }
+        ];
+        extraPanel.querySelector('#exo-btn').addEventListener('click', () => {
+            const body = openModal('Esopianeti', `
+                <canvas id="exo-canvas" width="860" height="300" style="width:100%;background:#04060c;border-radius:12px"></canvas>
+                <div style="display:flex;gap:10px;margin:12px 0;flex-wrap:wrap">
+                    ${EXO_SYSTEMS.map((sys, i) =>
+                        `<button data-exo="${i}" style="background:#101a2c;color:#dce8f5;border:1px solid rgba(140,180,220,.4);border-radius:999px;padding:8px 14px;cursor:pointer">${sys.name} · ${sys.dist}</button>`).join('')}
+                </div>
+                <div id="exo-desc" style="line-height:1.5"></div>
+                <div style="opacity:.65;font-size:12px;margin-top:8px">Orbite in scala relativa, tempi accelerati. Verde/azzurro: zona abitabile approssimata.</div>`);
+            let current = 0;
+            const cv = body.querySelector('#exo-canvas');
+            const ctx = cv.getContext('2d');
+            const setDesc = () => {
+                const sys = EXO_SYSTEMS[current];
+                body.querySelector('#exo-desc').innerHTML =
+                    `<strong>${sys.name}</strong> — ${sys.desc}<br><span style="color:#8fc3ee">` +
+                    sys.planets.map(([n, au, days]) => `${sys.name.split(' ')[0]}-${n}: ${au} UA, ${days} giorni`).join(' · ') + '</span>';
+            };
+            body.querySelectorAll('button[data-exo]').forEach(btn =>
+                btn.addEventListener('click', () => { current = parseInt(btn.dataset.exo); setDesc(); }));
+            setDesc();
+            const drawExo = (t) => {
+                const sys = EXO_SYSTEMS[current];
+                ctx.clearRect(0, 0, cv.width, cv.height);
+                const cx = cv.width / 2, cy = cv.height / 2;
+                const maxAU = Math.max(...sys.planets.map(p => p[1]));
+                const scale = 128 / maxAU;
+                sys.planets.forEach(([name, au, days, color], i) => {
+                    const r = au * scale;
+                    ctx.strokeStyle = 'rgba(140,180,220,.25)';
+                    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+                    const ang = t / 1000 * (2.2 / Math.sqrt(days)) + i * 1.7;
+                    const x = cx + Math.cos(ang) * r, y = cy + Math.sin(ang) * r * 0.62;
+                    ctx.fillStyle = color;
+                    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#dce8f5'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
+                    ctx.fillText(name, x, y - 10);
+                });
+                const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, sys.starR * 2.2);
+                grad.addColorStop(0, '#fff2d9'); grad.addColorStop(0.35, sys.star); grad.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath(); ctx.arc(cx, cy, sys.starR * 2.2, 0, Math.PI * 2); ctx.fill();
+                modalAnim = requestAnimationFrame(drawExo);
+            };
+            modalAnim = requestAnimationFrame(drawExo);
+        });
+
+        // === 8. MODALITÀ FOTO ===
+        const photoBar = extraPanel.querySelector('#photo-bar');
+        const hiddenForPhoto = [];
+        extraPanel.querySelector('#photo-btn').addEventListener('click', () => {
+            photoBar.style.display = 'flex';
+            document.querySelectorAll('body > *:not(canvas):not(script)').forEach(el => {
+                if (el !== extraPanel && el.style.display !== 'none') {
+                    hiddenForPhoto.push([el, el.style.display]);
+                    el.style.display = 'none';
+                }
+            });
+            extraPanel.querySelectorAll(':scope > div').forEach(el => {
+                if (el !== photoBar) el.style.display = 'none';
+            });
+        });
+        extraPanel.querySelector('#photo-exit').addEventListener('click', () => {
+            photoBar.style.display = 'none';
+            hiddenForPhoto.forEach(([el, display]) => { el.style.display = display; });
+            hiddenForPhoto.length = 0;
+            extraPanel.querySelectorAll(':scope > div').forEach(el => {
+                if (el !== photoBar) el.style.display = el.id.endsWith('-list') ? 'none' : 'flex';
+            });
+            camera.fov = 45; camera.updateProjectionMatrix();
+        });
+        extraPanel.querySelector('#photo-focal').addEventListener('input', e => {
+            const mm = parseFloat(e.target.value);
+            extraPanel.querySelector('#photo-focal-val').textContent = mm + 'mm';
+            camera.fov = 2 * Math.atan(12 / mm) * 180 / Math.PI;
+            camera.updateProjectionMatrix();
+        });
+        extraPanel.querySelector('#photo-capture').addEventListener('click', () => {
+            composer.render();
+            renderer.domElement.toBlob(blob => {
+                if (!blob) return;
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'simulatore-via-lattea-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.png';
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+            }, 'image/png');
+        });
+
+
         function animate() {
             requestAnimationFrame(animate);
 
@@ -2727,6 +3119,48 @@
                 const ringShadow = planet.mesh.userData.ringShadowUniforms;
                 if (ringShadow) ringShadow.uSunDir.value.copy(planet.mesh.position).normalize().negate();
             });
+            // Nube di Oort: visibile solo allontanandosi molto
+            oortCloud.material.opacity = THREE.MathUtils.clamp(
+                THREE.MathUtils.mapLinear(camera.position.length(), 180, 520, 0, 0.5), 0, 0.5);
+            // Sonde storiche: posizioni aggiornate
+            probes.forEach(probe => {
+                const probeDist = camera.position.distanceTo(probe.group.position);
+                probe.group.scale.setScalar(THREE.MathUtils.clamp(probeDist * 0.045, 0.004, 3));
+                if (probe.orbit && window.__totalDays !== undefined) {
+                    const M = (window.__totalDays / probe.orbit.periodDays) * Math.PI * 2;
+                    let E = M;
+                    for (let i = 0; i < 5; i++) E = E - (E - probe.orbit.e * Math.sin(E) - M) / (1 - probe.orbit.e * Math.cos(E));
+                    const a = probe.orbit.aAU * AU_SCALE;
+                    probe.group.position.set(
+                        a * (Math.cos(E) - probe.orbit.e), 0,
+                        a * Math.sqrt(1 - probe.orbit.e * probe.orbit.e) * Math.sin(E));
+                } else if (probe.parent) {
+                    const parent = planets.find(pl => pl.name === probe.parent);
+                    if (parent) {
+                        probe.group.position.copy(parent.mesh.position);
+                        if (probe.antiSunAU) {
+                            probe.group.position.add(parent.mesh.position.clone().normalize()
+                                .multiplyScalar(probe.antiSunAU * AU_SCALE));
+                        } else if (probe.offsetAU) {
+                            const t = performance.now() / 1000;
+                            probe.group.position.x += Math.cos(t * 0.25) * probe.offsetAU * AU_SCALE;
+                            probe.group.position.z += Math.sin(t * 0.25) * probe.offsetAU * AU_SCALE;
+                            probe.group.position.y += Math.sin(t * 0.4) * probe.offsetAU * AU_SCALE * 0.4;
+                        }
+                    }
+                }
+            });
+            // Vista dalla superficie: camera sul suolo, sguardo all'orizzonte verso il Sole
+            if (surfaceBody) {
+                const bodyPos = surfaceBody.mesh.position;
+                const apparentRadius = surfaceBody.realRadius * surfaceBody.mesh.scale.x;
+                const up = new THREE.Vector3(0.25, 1, 0.15).normalize();
+                const eye = bodyPos.clone().add(up.clone().multiplyScalar(apparentRadius * 1.04));
+                const toSun = bodyPos.clone().negate().normalize();
+                const horizon = toSun.clone().sub(up.clone().multiplyScalar(toSun.dot(up))).normalize();
+                camera.position.copy(eye);
+                camera.lookAt(eye.clone().add(horizon).add(up.clone().multiplyScalar(0.12)));
+            }
             // Cometa di Halley: posizione kepleriana, code anti-Sole
             if (window.__totalDays !== undefined) {
                 const M = ((window.__totalDays - halley.perihelionDays) / halley.periodDays) * Math.PI * 2;
