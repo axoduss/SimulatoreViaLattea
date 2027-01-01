@@ -1385,6 +1385,18 @@
 				periodEl.innerHTML = data.period + '<span class="info-data-unit">giorni</span>';
 				speedEl.innerHTML = data.speed + '<span class="info-data-unit">km/s</span>';
 				panel.classList.add('visible');
+				// === ESPLORAZIONE DIDATTICA: bottone modulare, aperto via window.__exploreModule ===
+				const exploreBtn = document.getElementById('info-explore-btn');
+				if (exploreBtn) {
+					const bodyId = { 'Luna': 'luna' }[obj.name]; // mappa nome simulatore -> id modulo explore
+					if (bodyId && window.__exploreModule && typeof window.__exploreModule.open === 'function') {
+						exploreBtn.style.display = 'block';
+						exploreBtn.textContent = (Settings.value.language === 'en') ? '🔭 Explore' : '🔭 Esplora';
+						exploreBtn.onclick = () => window.__exploreModule.open(bodyId);
+					} else {
+						exploreBtn.style.display = 'none';
+					}
+				}
 				if (!(typeof Game !== 'undefined' && Game.isGameMode && Game.isGameMode())) { narrateObject(obj); }
 				
 			}
@@ -2922,6 +2934,7 @@ Game.init();
           aiNarration: document.getElementById('set-ai-narration'),
           eventDensity: document.getElementById('set-event-density'),
           skillDifficulty: document.getElementById('set-skill-difficulty'),
+          language: document.getElementById('set-language'),
           provider: document.getElementById('set-llm-provider'),
           ollamaUrl: document.getElementById('set-ollama-url'),
           openaiUrl: document.getElementById('set-openai-url'),
@@ -2975,6 +2988,7 @@ Game.init();
           settingsEls.aiNarration.checked = v.functioning.aiNarration;
           settingsEls.eventDensity.value = v.functioning.missionEventDensity;
           settingsEls.skillDifficulty.value = v.functioning.skillDifficulty;
+          settingsEls.language.value = v.language || 'it';
           settingsEls.provider.value = v.llm.provider;
           settingsEls.ollamaUrl.value = v.llm.ollamaUrl;
           settingsEls.openaiUrl.value = v.llm.openaiBaseUrl;
@@ -3014,6 +3028,7 @@ Game.init();
             missionEventDensity: settingsEls.eventDensity.value,
             skillDifficulty: settingsEls.skillDifficulty.value,
           };
+          Settings.value.language = settingsEls.language.value === 'en' ? 'en' : 'it';
           Settings.value.llm.provider = settingsEls.provider.value;
           Settings.value.llm.ollamaUrl = settingsEls.ollamaUrl.value.trim();
           Settings.value.llm.openaiBaseUrl = settingsEls.openaiUrl.value.trim();

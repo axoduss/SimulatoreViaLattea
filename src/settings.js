@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
     missionEventDensity: 'normal',
     skillDifficulty: 'normal',
   },
+  language: 'it',
   llm: {
     provider: 'ollama',
     ollamaUrl: 'http://localhost:11434',

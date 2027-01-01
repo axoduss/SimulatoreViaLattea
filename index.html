@@ -7,6 +7,7 @@
 	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;600;800&display=swap" rel="stylesheet">
 	<link rel="shortcut icon" href="favicon.ico" type="image/x-icon">
 	<link rel="stylesheet" href="styles.css">
+	<link rel="stylesheet" href="src/explore/explore.css">
 </head>
 <body>
     <div id="canvas-container"></div>
@@ -83,6 +84,7 @@
 					<span class="info-data-value" id="info-speed">—</span>
 				</div>
 			</div>
+			<button id="info-explore-btn" class="info-explore-btn" style="display:none;">🔭 Esplora</button>
 		</div>
 	</div>
 	
@@ -131,6 +133,9 @@
 	    <label class="check"><input type="checkbox" id="set-starfield"> Campo stellare</label>
 
 	    <h3>Funzionamento</h3>
+	    <label>Lingua / Language
+	      <select id="set-language"><option value="it">Italiano</option><option value="en">English</option></select>
+	    </label>
 	    <label>Velocità iniziale
 	      <select id="set-default-speed"><option>0.1</option><option>0.5</option><option>1</option><option>2</option><option>5</option><option>10</option><option>20</option><option>50</option></select>
 	    </label>
@@ -239,5 +244,6 @@
     </script>
 
     <script type="module" src="app.js"></script>
+    <script type="module" src="src/explore/main.js"></script>
 </body>
 </html>
