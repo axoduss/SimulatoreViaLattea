@@ -58,3 +58,5 @@
 .exh-quiz-option{text-align:left;background:rgba(255,255,255,.05);color:#fff;border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:12px 14px;cursor:pointer}
 .exh-quiz-option:hover:not(:disabled){border-color:#d6a84b}.exh-quiz-option.correct{background:rgba(46,160,67,.28);border-color:#3fb950}.exh-quiz-option.wrong{background:rgba(248,81,73,.24);border-color:#f85149}
 .exh-quiz-feedback{margin-top:14px}.exh-quiz-next{margin-top:12px;background:#101b23;color:#fff;border:1px solid #d6a84b;border-radius:999px;padding:9px 15px;cursor:pointer}
+
+.exh-section-diagram{width:100%;height:auto;background:#08131b;border:1px solid rgba(255,255,255,.1);margin:24px 0}

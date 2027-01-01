@@ -75,7 +75,7 @@ export class MoonViewer{
   }
   _buildScene(){
     const host=this.canvasHost;
-    this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+    this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});this.renderer.localClippingEnabled=true;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio,2));host.appendChild(this.renderer.domElement);
     this.scene=new THREE.Scene();
     this.camera=new THREE.PerspectiveCamera(42,1,.01,100);this.camera.position.set(0,.35,3.4);
@@ -90,28 +90,21 @@ export class MoonViewer{
     this.surface.rotation.y=-Math.PI/2;this.globe.add(this.surface);
     // Vista mappa: materiale alternativo generato dai dati altimetrici disponibili
     this.mapMat=new THREE.MeshStandardMaterial({color:0x8a7a5c,roughness:1,wireframe:true});
-    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.internalGroup.rotation.y=-.35;this.globe.add(this.internalGroup);
-    // Cutaway pulito: quarto di sfera rimosso + facce di sezione piene.
-    // Niente gusci vuoti o spicchi separati, che sembravano un glitch.
-    const layers=this.body.internal?.layers||[];
-    this.wedgeGroup=new THREE.Group();this.internalGroup.add(this.wedgeGroup);
-    layers.forEach((layer,i)=>{
-      const r=layer.radiusFrac;
-      const inner=layers[i+1]?.radiusFrac||0;
+    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.globe.add(this.internalGroup);
+    // Cutaway 3D statico: quarto frontale destro rimosso, facce di sezione piene.
+    // Coordinate Three.js: x=-cos(phi), z=sin(phi); il quadrante x>0,z>0 è phi=pi/2..pi.
+    (this.body.internal?.layers||[]).forEach((layer,i,layers)=>{
+      const r=layer.radiusFrac,inner=layers[i+1]?.radiusFrac||0;
       const mat=new THREE.MeshStandardMaterial({color:layer.color,roughness:.9,side:THREE.DoubleSide});
-      const shell=new THREE.Mesh(new THREE.SphereGeometry(r,96,64,Math.PI*.25,Math.PI*1.5),mat);
+      const shell=new THREE.Mesh(new THREE.SphereGeometry(r,96,64,Math.PI,Math.PI*1.5),mat);
       this.internalGroup.add(shell);
-      const wedgeShell=new THREE.Mesh(new THREE.SphereGeometry(r,48,64,-Math.PI*.25,Math.PI*.5),mat.clone());
-      this.wedgeGroup.add(wedgeShell);
-      const faceMat=new THREE.MeshStandardMaterial({color:new THREE.Color(layer.color).offsetHSL(0,0,.08),roughness:1,side:THREE.DoubleSide});
-      [Math.PI*.25,Math.PI*1.75].forEach(angle=>{
+      const faceMat=new THREE.MeshStandardMaterial({color:new THREE.Color(layer.color).offsetHSL(0,0,.1),roughness:1,side:THREE.DoubleSide});
+      [0,-Math.PI/2].forEach(angle=>{
         const face=new THREE.Mesh(new THREE.RingGeometry(inner,r,64,1,-Math.PI/2,Math.PI),faceMat);
         face.rotation.y=angle;this.internalGroup.add(face);
-        const wedgeFace=new THREE.Mesh(new THREE.RingGeometry(inner,r,64,1,-Math.PI/2,Math.PI),faceMat.clone());
-        wedgeFace.rotation.y=angle;this.wedgeGroup.add(wedgeFace);
       });
     });
-    this.openAmount=0;this.openTarget=0;
+    this.internalGroup.rotation.y=-.3;
     this.markerGroup=new THREE.Group();this.globe.add(this.markerGroup);
     this.pulse=new THREE.Mesh(new THREE.RingGeometry(.025,.034,48),new THREE.MeshBasicMaterial({color:0xffd37a,transparent:true,opacity:.9,side:THREE.DoubleSide,depthTest:false}));
     this.pulse.visible=false;this.globe.add(this.pulse);
@@ -133,13 +126,6 @@ export class MoonViewer{
   _resize(){const w=this.canvasHost.clientWidth||innerWidth,h=this.canvasHost.clientHeight||innerHeight;
     this.renderer.setSize(w,h);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();}
   _animate(){this.raf=requestAnimationFrame(()=>this._animate());
-    this.openAmount+=(this.openTarget-this.openAmount)*.045;
-    this.internalGroup.rotation.y=-.35+this.openAmount*.2;
-    if(this.wedgeGroup){
-      const a=this.openAmount;
-      this.wedgeGroup.rotation.y=a*.85;
-      this.wedgeGroup.position.set(Math.sin(a*.85)*.34,0,Math.cos(a*.85)*.34-.34*a);
-    }
     if(this.cameraTarget){this.camera.position.lerp(this.cameraTarget,.045);if(this.camera.position.distanceTo(this.cameraTarget)<.01)this.cameraTarget=null;}
     if(this.pulse.visible){const t=(performance.now()%1400)/1400;this.pulse.scale.setScalar(1+t*2.6);this.pulse.material.opacity=.95*(1-t);this.pulse.lookAt(this.camera.position);}
     this.controls.update();this.renderer.render(this.scene,this.camera);}
@@ -147,8 +133,7 @@ export class MoonViewer{
   dispose(){cancelAnimationFrame(this.raf);removeEventListener('resize',this._onResize);
     this.controls.dispose();this.renderer.dispose();this.container.innerHTML='';}
   setSunPhase(v){const a=v/100*Math.PI*2;this.sun.position.set(Math.cos(a)*5,1.7,Math.sin(a)*5);}
-  setMode(mode){this.mode=mode;this.surface.visible=mode!=='internal';this.internalGroup.visible=mode==='internal';
-    this.openTarget=mode==='internal'?1:0;this._buildMarkers();}
+  setMode(mode){this.mode=mode;this.surface.visible=mode!=='internal';this.internalGroup.visible=mode==='internal';this._buildMarkers();}
   _buildMarkers(){
     this.markerGroup.clear();this.markers=[];
     const items=this.active==='atlas'?(this.body.atlas||[]):this.active==='missions'?(this.body.missions||[]):[];
@@ -240,7 +225,7 @@ export class MoonViewer{
   }
   _system(){
     this._title(this.lang==='en'?'A world of rock and ice':'Un mondo di roccia e ghiaccio',
-      this.lang==='en'?'The sphere opens to reveal its internal layers.':'La sfera si apre e mostra i suoi strati interni.');
+      this.lang==='en'?'Static 3D cutaway of the internal layers.':'Sezione 3D statica degli strati interni.');
     const concepts=el('div','exh-concepts');
     const nodes=[
       ...(this.body.atmosphere?[{label:field(this.body.atmosphere.name),text:field(this.body.atmosphere.desc)}]:[]),
