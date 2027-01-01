@@ -9,11 +9,23 @@ import * as marteData from './data/marte.js';
 import * as terraData from './data/terra.js';
 import * as gioveData from './data/giove.js';
 import * as saturnoData from './data/saturno.js';
+import * as venereData from './data/venere.js';
+import * as mercurioData from './data/mercurio.js';
+import * as uranoData from './data/urano.js';
+import * as nettunoData from './data/nettuno.js';
+import * as titanoData from './data/titano.js';
+import * as europaData from './data/europa.js';
+import * as enceladoData from './data/encelado.js';
+import * as soleData from './data/sole.js';
+import * as cerereData from './data/cerere.js';
+import * as plutoneData from './data/plutone.js';
 
-ExploreModule.registerBody('luna', lunaData);
-ExploreModule.registerBody('marte', marteData);
-ExploreModule.registerBody('terra', terraData);
-ExploreModule.registerBody('giove', gioveData);
-ExploreModule.registerBody('saturno', saturnoData);
+for (const [id, data] of Object.entries({
+  luna: lunaData, marte: marteData, terra: terraData, giove: gioveData,
+  saturno: saturnoData, venere: venereData, mercurio: mercurioData,
+  urano: uranoData, nettuno: nettunoData, titano: titanoData,
+  europa: europaData, encelado: enceladoData, sole: soleData,
+  cerere: cerereData, plutone: plutoneData
+})) ExploreModule.registerBody(id, data);
 
 window.__exploreModule = ExploreModule;

@@ -20,6 +20,7 @@ export const giove = {
     en: 'No solid surface: ammonia bands, 500 km/h jets and lightning more powerful than Earth’s.'
   },
 
+    systemTitle: { it: 'Un gigante di idrogeno', en: 'A hydrogen giant' },
   physics: {
     radiusKm: 69911,
     massKg: 1.8982e27,

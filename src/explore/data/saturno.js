@@ -19,6 +19,7 @@ export const saturno = {
     en: 'Winds up to 1,800 km/h, a mysterious hexagon at the north pole and rings only tens of meters thick.'
   },
 
+    systemTitle: { it: 'Un gigante leggero come l’acqua', en: 'A giant lighter than water' },
   physics: {
     radiusKm: 58232,
     massKg: 5.6834e26,

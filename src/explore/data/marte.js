@@ -18,6 +18,7 @@ export const marte = {
     en: 'Red dust, basaltic rocks and a cream-colored daytime sky from suspended dust.'
   },
 
+    systemTitle: { it: 'Un mondo di roccia e ghiaccio', en: 'A world of rock and ice' },
   physics: {
     radiusKm: 3389.5,
     massKg: 6.4171e23,

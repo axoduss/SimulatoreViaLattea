@@ -18,6 +18,7 @@ export const terra = {
     en: 'Oceans on 71% of the surface, drifting continents and a biosphere that changed the atmosphere.'
   },
 
+    systemTitle: { it: 'Un mondo di roccia e oceani', en: 'A world of rock and oceans' },
   physics: {
     radiusKm: 6371,
     massKg: 5.9722e24,

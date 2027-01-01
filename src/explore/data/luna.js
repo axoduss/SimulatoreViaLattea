@@ -13,6 +13,7 @@ export const luna = {
   texture: 'Texture/Sun_Moon_Stars/8k_moon.jpg',
   lowTexture: 'Texture/Sun_Moon_Stars/2k_moon.jpg',
 
+    systemTitle: { it: 'Un mondo di roccia', en: 'A world of rock' },
   physics: {
     radiusKm: 1737.4,          // raggio medio equatoriale — NASA Moon Fact Sheet
     massKg: 7.342e22,          // NASA Moon Fact Sheet

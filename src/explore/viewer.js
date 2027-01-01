@@ -288,11 +288,14 @@ export class MoonViewer{
   _surface(){
     this._title(field(this.body.surfaceTitle)||(this.lang==='en'?'Below the horizon':'Sotto l’orizzonte'),
       field(this.body.surfaceSubtitle)||(this.lang==='en'?'Black sky, sharp shadows and regolith underfoot.':'Cielo nero, ombre nette e regolite sotto i piedi.'));
-    this.panel.insertAdjacentHTML('beforeend','<div class="exh-panorama"><div class="exh-earth"></div><div class="exh-horizon"></div></div>');
+    const pano=el('div','exh-panorama');
+    pano.style.backgroundImage=`linear-gradient(rgba(0,0,0,.08),rgba(0,0,0,.38)),url("${this.body.texture}")`;
+    pano.innerHTML=`<span class="exh-panorama-label">${esc(field(this.body.name))}</span>`;
+    this.panel.appendChild(pano);
     this.panel.appendChild(this.galleryHost);
   }
   _system(){
-    this._title(this.lang==='en'?'A world of rock and ice':'Un mondo di roccia e ghiaccio',
+    this._title(field(this.body.systemTitle)||(this.lang==='en'?'Inside the body':'Dentro il corpo'),
       this.lang==='en'?'Static 3D cutaway of the internal layers.':'Sezione 3D statica degli strati interni.');
     const concepts=el('div','exh-concepts');
     const nodes=[
