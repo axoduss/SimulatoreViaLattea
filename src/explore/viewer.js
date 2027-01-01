@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { field } from './i18n.js';
-import { physicsRows, buildExpertSection } from './panels.js';
+import { physicsRows } from './panels.js';
+import { AI } from './ai-shared.js';
 
 const el=(tag,cls,html)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(html!=null)n.innerHTML=html;return n;};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -72,7 +73,7 @@ export class MoonViewer{
     this.surface.rotation.y=-Math.PI/2;this.globe.add(this.surface);
     // Vista mappa: materiale alternativo generato dai dati altimetrici disponibili
     this.mapMat=new THREE.MeshStandardMaterial({color:0x8a7a5c,roughness:1,wireframe:true});
-    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.globe.add(this.internalGroup);
+    this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.internalGroup.rotation.y=Math.PI*0.72;this.globe.add(this.internalGroup);
     this.wedges=[];
     (this.body.internal?.layers||[]).forEach((layer,i)=>{
       const r=layer.radiusFrac,mat=new THREE.MeshStandardMaterial({color:layer.color,roughness:.85,side:THREE.DoubleSide});
@@ -82,6 +83,8 @@ export class MoonViewer{
     });
     this.openAmount=0;this.openTarget=0;
     this.markerGroup=new THREE.Group();this.globe.add(this.markerGroup);
+    this.pulse=new THREE.Mesh(new THREE.RingGeometry(.025,.034,48),new THREE.MeshBasicMaterial({color:0xffd37a,transparent:true,opacity:.9,side:THREE.DoubleSide,depthTest:false}));
+    this.pulse.visible=false;this.globe.add(this.pulse);
     this._resize();this._animate();
   }
   _bind(){
@@ -103,6 +106,7 @@ export class MoonViewer{
     this.openAmount+=(this.openTarget-this.openAmount)*.045;
     this.wedges.forEach((w,i)=>{const a=this.openAmount*(.55+i*.22);w.rotation.y=a;w.position.x=Math.sin(a)*.18;w.position.z=Math.cos(a)*.05;});
     if(this.cameraTarget){this.camera.position.lerp(this.cameraTarget,.045);if(this.camera.position.distanceTo(this.cameraTarget)<.01)this.cameraTarget=null;}
+    if(this.pulse.visible){const t=(performance.now()%1400)/1400;this.pulse.scale.setScalar(1+t*2.6);this.pulse.material.opacity=.95*(1-t);this.pulse.lookAt(this.camera.position);}
     this.controls.update();this.renderer.render(this.scene,this.camera);}
   start(){this._resize();}
   dispose(){cancelAnimationFrame(this.raf);removeEventListener('resize',this._onResize);
@@ -130,7 +134,7 @@ export class MoonViewer{
     const p=latLon(lat,lon,2.35);this.cameraTarget=p;
   }
   selectItem(item,kind){
-    this.selected=item;this.focusLatLon(item.lat,item.lon);
+    this.selected=item;this.focusLatLon(item.lat,item.lon);this.pulse.position.copy(latLon(item.lat,item.lon,1.018));this.pulse.visible=true;
     const title=kind==='missions'?item.name:field(item.name);
     const text=kind==='missions'?field(item.note):field(item.desc);
     this.detail.hidden=false;
@@ -174,7 +178,7 @@ export class MoonViewer{
   }
   endTour(){this.tour=null;this.tourBox.hidden=true;}
   showSection(id){
-    this.active=id;this.detail.hidden=true;
+    this.active=id;this.detail.hidden=true;if(this.pulse)this.pulse.visible=false;
     this.rail.querySelectorAll('.exh-rail-btn').forEach(b=>b.classList.toggle('active',b.dataset.section===id));
     this.hero.hidden=id!=='hero';this.panel.hidden=id==='hero';
     this.container.dataset.section=id;
@@ -233,7 +237,7 @@ export class MoonViewer{
       ${(this.body.atlas||[]).map((p,i)=>`<button data-i="${i}" style="left:${(p.lon+180)/360*100}%;top:${(90-p.lat)/180*100}%" title="${esc(field(p.name))}">•</button>`).join('')}</div>
       <div class="exh-view-toggle"><button data-v="true" class="active">${this.lang==='en'?'True color':'Colore reale'}</button><button data-v="map">${this.lang==='en'?'Map view':'Vista mappa'}</button></div>
       <div class="exh-list">${(this.body.atlas||[]).map((p,i)=>`<button data-i="${i}">${esc(field(p.name))}</button>`).join('')}</div>`;
-    wrap.querySelectorAll('[data-i]').forEach(b=>b.addEventListener('click',()=>this.selectItem(this.body.atlas[+b.dataset.i],'atlas')));
+    wrap.querySelectorAll('[data-i]').forEach(b=>b.addEventListener('click',()=>{wrap.querySelectorAll('[data-i]').forEach(x=>x.classList.toggle('selected',x.dataset.i===b.dataset.i));this.selectItem(this.body.atlas[+b.dataset.i],'atlas');}));
     wrap.querySelectorAll('[data-v]').forEach(b=>b.addEventListener('click',()=>{
       wrap.querySelectorAll('[data-v]').forEach(x=>x.classList.toggle('active',x===b));
       this.surface.material=b.dataset.v==='map'?this.mapMat:this.surfaceMat;
@@ -245,11 +249,33 @@ export class MoonViewer{
     const list=el('div','exh-missions');
     [...(this.body.missions||[])].sort((a,b)=>a.year-b.year).forEach(m=>{
       const b=el('button','exh-mission',`<b>${m.year}</b><span>${esc(m.name)}</span><small>${m.status==='future'?(this.lang==='en'?'Planned':'Programmata'):''}</small>`);
-      b.addEventListener('click',()=>this.selectItem(m,'missions'));list.appendChild(b);
+      b.addEventListener('click',()=>{list.querySelectorAll('.exh-mission').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');this.selectItem(m,'missions');});list.appendChild(b);
     });this.panel.appendChild(list);
   }
   _expert(){
     this._title(this.lang==='en'?'Ask the expert':'Chiedi all’esperto');
-    this.panel.appendChild(buildExpertSection(this.body,this.lang));
+    const chat=el('div','exh-chat');
+    const messages=el('div','exh-chat-messages');
+    const status=el('div','exh-chat-status',this.lang==='en'?'Checking configured model…':'Verifica del modello configurato…');
+    const form=el('div','exh-chat-form');
+    const input=el('input');input.placeholder=this.lang==='en'?'Ask about the Moon…':'Chiedi qualcosa sulla Luna…';
+    const quiz=el('button','exh-chat-quiz','🎯 Quiz');
+    const send=el('button','exh-chat-send',this.lang==='en'?'Send':'Invia');
+    form.append(input,quiz,send);chat.append(status,messages,form);this.panel.appendChild(chat);
+    const bubble=(role,text)=>{const b=el('div',`exh-bubble ${role}`,esc(text));messages.appendChild(b);messages.scrollTop=messages.scrollHeight;return b;};
+    bubble('assistant',this.lang==='en'?'Hi, ask me anything about this world.':'Ciao, chiedimi pure qualcosa su questo mondo.');
+    AI.init(true).then(ok=>{status.textContent=ok?`${AI.provider} · ${AI.model}`:(this.lang==='en'?'No reachable model: check Settings.':'Nessun modello raggiungibile: controlla le Impostazioni.');});
+    const ask=async(prompt,shown)=>{
+      bubble('user',shown);const out=bubble('assistant','…');
+      try{
+        if(!AI.enabled)await AI.init(true);
+        if(!AI.enabled)throw new Error('AI_DISABLED');
+        status.textContent=`${AI.provider} · ${AI.model}`;
+        await AI.ask({prompt,system:`Sei una guida esperta di astronomia. Rispondi in ${this.lang==='en'?'English':'italiano'}, chiaro e conciso. Corpo: ${field(this.body.name)}.`,stream:true,timeout:120000,onChunk:(_p,full)=>{out.textContent=full;messages.scrollTop=messages.scrollHeight;}});
+      }catch(e){out.textContent=e.message==='AI_DISABLED'?(this.lang==='en'?'No reachable model: check Settings.':'Nessun modello raggiungibile: controlla le Impostazioni.'):(this.lang==='en'?'Expert unavailable right now.':'Esperto non raggiungibile al momento.');}
+    };
+    const submit=()=>{const q=input.value.trim();if(!q)return;input.value='';ask(q,q);};
+    send.addEventListener('click',submit);input.addEventListener('keydown',e=>{if(e.key==='Enter')submit();});
+    quiz.addEventListener('click',()=>ask('Crea un quiz di 3 domande a scelta multipla su questo corpo celeste, con risposte e spiegazioni alla fine.','🎯 Quiz'));
   }
 }

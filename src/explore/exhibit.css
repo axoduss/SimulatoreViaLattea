@@ -2,17 +2,17 @@
 .exh-canvas{position:absolute;inset:0}
 .ex-exhibit[data-section="surface"] .exh-canvas,.ex-exhibit[data-section="data"] .exh-canvas,.ex-exhibit[data-section="expert"] .exh-canvas{opacity:.28}
 .ex-exhibit[data-section="atlas"] .exh-canvas,.ex-exhibit[data-section="missions"] .exh-canvas{left:42%}
-.ex-exhibit[data-section="system"] .exh-canvas{left:38%}
+.ex-exhibit[data-section="system"] .exh-canvas{left:24%}
 .exh-rail{position:absolute;left:0;top:0;bottom:0;width:58px;z-index:30;display:flex;flex-direction:column;justify-content:center;gap:4px;background:rgba(5,10,14,.78);border-right:1px solid rgba(255,255,255,.12)}
 .exh-rail-btn{background:none;border:0;border-left:2px solid transparent;color:#9fb0bd;padding:12px 4px;font-size:10px;writing-mode:vertical-rl;transform:rotate(180deg);cursor:pointer;letter-spacing:.08em;text-transform:uppercase}
 .exh-rail-btn span{color:#d6a84b;margin-bottom:6px}.exh-rail-btn.active{color:#fff;border-left-color:#d6a84b;background:rgba(255,255,255,.06)}
-.exh-topbar{position:absolute;z-index:32;left:74px;top:16px;display:flex;gap:8px;align-items:flex-start}
+.exh-topbar{position:absolute;z-index:32;left:74px;top:72px;display:flex;gap:8px;align-items:flex-start}
 .exh-tool,.exh-search input{background:rgba(8,16,22,.82);color:#e8edf2;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:8px 13px}
 .exh-search{position:relative}.exh-search-results{position:absolute;top:42px;left:0;width:280px;background:#08131b;border:1px solid rgba(255,255,255,.14);border-radius:12px;overflow:hidden}
 .exh-search-row{display:block;width:100%;text-align:left;background:none;border:0;color:#e8edf2;padding:10px 13px;cursor:pointer}.exh-search-row:hover{background:rgba(255,255,255,.07)}
-.exh-hero{position:absolute;z-index:20;left:96px;top:12vh;width:min(400px,36vw);pointer-events:none}
+.exh-hero{position:absolute;z-index:20;left:96px;top:18vh;width:min(400px,36vw);pointer-events:none}
 .exh-kicker{font-size:11px;letter-spacing:.22em;color:#d6a84b}.exh-hero h1{font-size:clamp(56px,7vw,104px);line-height:.95;margin:14px 0;letter-spacing:-.05em}.exh-hero p{color:#c6d0d9;line-height:1.65}
-.exh-panel{position:absolute;z-index:22;left:92px;top:64px;bottom:92px;width:min(720px,58vw);overflow:auto;padding:32px 38px;background:linear-gradient(180deg,rgba(5,13,18,.94),rgba(3,8,12,.97));border:1px solid rgba(255,255,255,.12)}
+.exh-panel{position:absolute;z-index:22;left:92px;top:124px;bottom:92px;width:min(720px,58vw);overflow:auto;padding:32px 38px;background:linear-gradient(180deg,rgba(5,13,18,.94),rgba(3,8,12,.97));border:1px solid rgba(255,255,255,.12)}
 .ex-exhibit[data-section="surface"] .exh-panel,.ex-exhibit[data-section="data"] .exh-panel,.ex-exhibit[data-section="expert"] .exh-panel{right:42px;width:auto}
 .exh-panel h2{font-size:clamp(34px,4vw,56px);margin:0 0 14px;letter-spacing:-.035em}.exh-panel p{color:#c6d0d9;line-height:1.65}.exh-intro{font-size:17px}
 .exh-panorama{position:relative;height:300px;overflow:hidden;background:linear-gradient(#000 0 42%,#20242a 43%,#777 72%,#3c4046);border:1px solid rgba(255,255,255,.14);margin:24px 0}
@@ -36,3 +36,15 @@
 .exh-panel .ex-card{background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.1);margin:18px 0}
 .exh-panel .ex-gallery-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.exh-panel .ex-gallery-grid img{width:100%;height:150px;object-fit:cover}
 @media(max-width:760px){.exh-hero{left:72px;width:72vw}.exh-panel{left:66px;right:12px;width:auto;padding:22px}.exh-detail{left:72px;right:12px;width:auto}.exh-topbar{left:66px;flex-wrap:wrap}.exh-panel .ex-gallery-grid{grid-template-columns:1fr 1fr}}
+
+.ex-exhibit[data-section="system"] .exh-panel{width:min(540px,42vw)}
+.exh-atlas button.selected,.exh-list button.selected,.exh-mission.selected{animation:exhPulse 1.4s ease-out infinite;border-color:#ffd37a!important}
+@keyframes exhPulse{0%{box-shadow:0 0 0 0 rgba(255,211,122,.75)}100%{box-shadow:0 0 0 18px rgba(255,211,122,0)}}
+.exh-chat{display:flex;flex-direction:column;gap:14px;min-height:58vh}
+.exh-chat-status{color:#d6a84b;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.exh-chat-messages{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:18px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.1)}
+.exh-bubble{max-width:78%;padding:12px 15px;border-radius:18px;line-height:1.55;white-space:pre-wrap}
+.exh-bubble.assistant{align-self:flex-start;background:#14212b;border-bottom-left-radius:5px}
+.exh-bubble.user{align-self:flex-end;background:#6b4d16;border-bottom-right-radius:5px}
+.exh-chat-form{display:flex;gap:8px}.exh-chat-form input{flex:1;background:#08131b;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:12px 16px}
+.exh-chat-form button{background:#101b23;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:10px 16px;cursor:pointer}.exh-chat-send{border-color:#d6a84b!important}

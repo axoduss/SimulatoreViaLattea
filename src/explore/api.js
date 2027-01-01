@@ -62,7 +62,7 @@ export async function fetchNasaImages(query, limit = 8) {
       if (out.length >= limit) break;
       const d = item.data && item.data[0];
       const links = item.links || [];
-      const thumb = links.find(l => l.render === 'thumb' && l.href);
+      const thumb = links.find(l => l.href && (l.rel === 'preview' || /~thumb\.|~small\./.test(l.href))) || links.find(l => l.href && /\.(jpe?g|png)(\?|$)/i.test(l.href));
       if (!d || !thumb) continue;
       out.push({
         title: d.title || '',
