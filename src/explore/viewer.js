@@ -181,7 +181,7 @@ export class MoonViewer{
   async openModel(item){
     const model=this._modelFor(item);if(!model)return;
     this.modelModal.hidden=false;
-    this.modelModal.innerHTML=`<div class="exh-model-card">
+    this.modelModal.innerHTML=`<div class="exh-model-card" style="width:min(1080px,92vw);height:min(680px,86vh);display:grid;grid-template-columns:minmax(0,1fr) 320px;">
       <button class="exh-model-close">×</button>
       <div class="exh-model-view"><div class="exh-model-loading">Caricamento modello…</div></div>
       <aside class="exh-model-info"><div class="exh-meta">${item.year} · ${item.status==='future'?'Programmata':'Completata'}</div>
@@ -214,7 +214,7 @@ export class MoonViewer{
       obj.position.copy(center.multiplyScalar(-scale));scene.add(obj);
       const grid=new THREE.GridHelper(3,12,0x33505f,0x1b2b35);grid.position.y=-size.y*scale/2;scene.add(grid);
       const resize=()=>{const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();};
-      resize();let raf;const animate=()=>{raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);};animate();
+      requestAnimationFrame(resize);let raf;const animate=()=>{raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);};animate();
       this._modelDispose=()=>{cancelAnimationFrame(raf);controls.dispose();renderer.dispose();};
     }catch(e){
       host.innerHTML='<div class="exh-model-loading">Modello non disponibile. Controlla che il file GLB sia nella cartella models/.</div>';
@@ -341,7 +341,7 @@ export class MoonViewer{
     const catTitle=el('h3',null,this.lang==='en'?'3D model catalogue':'Catalogo modelli 3D');
     const cat=el('div','exh-model-catalogue');
     catalogue.filter(([,,,bodyId])=>bodyId===this.body.id).forEach(([name,file,desc])=>{
-      const b=el('button','exh-model-card',`<b>${esc(name)}</b><small>${esc(desc)}</small>`);
+      const short=name==='Apollo Lunar Module'?'LM':name==='Lunar Reconnaissance Orbiter'?'LRO':name;const b=el('button','exh-model-card',`<b>${esc(short)}</b><small>${esc(name)}</small>`);b.title=`${name} — ${desc}`;b.style.cssText='width:96px;height:96px;flex:0 0 96px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;vertical-align:top;margin:0 10px 10px 0;box-sizing:border-box;';
       b.addEventListener('click',()=>this.openModel({name,year:'—',status:'past',lat:0,lon:0,
         note:{it:desc,en:desc},source:'https://github.com/nasa/NASA-3D-Resources',
         model3d:{url:`models/${file}`,credit:'NASA 3D Resources',license:'Free and without copyright (NASA)'}}));
