@@ -11,7 +11,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const el=(tag,cls,html)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(html!=null)n.innerHTML=html;return n;};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const latLon=(lat,lon,r=1.012)=>{const la=THREE.MathUtils.degToRad(lat),lo=THREE.MathUtils.degToRad(lon);
-  return new THREE.Vector3(r*Math.cos(la)*Math.cos(lo),r*Math.sin(la),-r*Math.cos(la)*Math.sin(lo));};
+  return new THREE.Vector3(r*Math.cos(la)*Math.sin(lo),r*Math.sin(la),r*Math.cos(la)*Math.cos(lo));};
 const renderMarkdown=text=>{
   const lines=esc(text).split(/\n/);let html='',list=null;
   const inline=t=>t
@@ -91,6 +91,18 @@ export class MoonViewer{
     this.surfaceMat=new THREE.MeshStandardMaterial({map:tex,roughness:1});
     this.surface=new THREE.Mesh(new THREE.SphereGeometry(1,96,64),this.surfaceMat);
     this.surface.rotation.y=-Math.PI/2;this.globe.add(this.surface);
+    if(this.body.rings){
+      const rt=new THREE.TextureLoader().load(this.body.rings.texture,t=>{t.colorSpace=THREE.SRGBColorSpace;});
+      const inner=this.body.rings.inner||1.24,outer=this.body.rings.outer||2.27;
+      const geo=new THREE.RingGeometry(inner,outer,128,1);
+      const pos=geo.attributes.position,uv=geo.attributes.uv;
+      for(let i=0;i<pos.count;i++){
+        const r=Math.hypot(pos.getX(i),pos.getY(i));
+        uv.setXY(i,(r-inner)/(outer-inner),1);
+      }
+      const ring=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:rt,transparent:true,side:THREE.DoubleSide,depthWrite:true,alphaTest:0.03}));
+      ring.renderOrder=1;ring.rotation.x=Math.PI/2+0.18;this.globe.add(ring);
+    }
     // Vista mappa: materiale alternativo generato dai dati altimetrici disponibili
     this.mapMat=new THREE.MeshStandardMaterial({color:0x8a7a5c,roughness:1,wireframe:true});
     this.internalGroup=new THREE.Group();this.internalGroup.visible=false;this.globe.add(this.internalGroup);

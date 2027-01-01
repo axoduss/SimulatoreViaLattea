@@ -67,6 +67,15 @@ export const luna = {
     // Fonte: NASA Science — Moon facts; LADEE mission results
   },
 
+  models: [
+    { name: 'Apollo Lunar Module', short: 'LM', file: 'apollo-lunar-module.glb',
+      desc: 'Luna · missioni Apollo', source: 'https://github.com/nasa/NASA-3D-Resources',
+      credit: 'NASA 3D Resources', license: 'Free and without copyright (NASA)' },
+    { name: 'Lunar Reconnaissance Orbiter', short: 'LRO', file: 'lunar-reconnaissance-orbiter.glb',
+      desc: 'Luna · orbita lunare dal 2009', source: 'https://science.nasa.gov/mission/lro/',
+      credit: 'NASA 3D Resources', license: 'Free and without copyright (NASA)' }
+  ],
+
   missions: [
     // anno di atterraggio/principale, lat/lon in gradi (siti di allunaggio)
     { id: 'luna2',  year: 1959, lat: 29.1,  lon: 0.0,    status: 'past',
