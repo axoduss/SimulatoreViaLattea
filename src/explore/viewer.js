@@ -181,7 +181,7 @@ export class MoonViewer{
   async openModel(item){
     const model=this._modelFor(item);if(!model)return;
     this.modelModal.hidden=false;
-    this.modelModal.innerHTML=`<div class="exh-model-card" style="width:min(1080px,92vw);height:min(680px,86vh);display:grid;grid-template-columns:minmax(0,1fr) 320px;background:#050d12;border:1px solid rgba(255,255,255,.18);box-shadow:0 30px 90px rgba(0,0,0,.65);">
+    this.modelModal.innerHTML=`<div class="exh-model-window" style="width:min(1080px,92vw);height:min(680px,86vh);display:grid;grid-template-columns:minmax(0,1fr) 320px;background:#050d12;border:1px solid rgba(255,255,255,.18);box-shadow:0 30px 90px rgba(0,0,0,.65);">
       <button class="exh-model-close">×</button>
       <div class="exh-model-view" style="position:relative;height:100%;min-height:0;background:radial-gradient(circle at 50% 42%,#14232e,#03080c 72%);"><div class="exh-model-loading">Caricamento modello…</div></div>
       <aside class="exh-model-info" style="padding:28px;overflow:auto;text-align:left;border-left:1px solid rgba(255,255,255,.12);"><div class="exh-meta">${item.year} · ${item.status==='future'?'Programmata':'Completata'}</div>
@@ -341,7 +341,7 @@ export class MoonViewer{
     const catTitle=el('h3',null,this.lang==='en'?'3D model catalogue':'Catalogo modelli 3D');
     const cat=el('div','exh-model-catalogue');
     catalogue.filter(([,,,bodyId])=>bodyId===this.body.id).forEach(([name,file,desc])=>{
-      const short=name==='Apollo Lunar Module'?'LM':name==='Lunar Reconnaissance Orbiter'?'LRO':name;const b=el('button','exh-model-card',`<b>${esc(short)}</b><small>${esc(name)}</small>`);b.title=`${name} — ${desc}`;b.style.cssText='width:96px;height:96px;flex:0 0 96px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;vertical-align:top;margin:0 10px 10px 0;box-sizing:border-box;';
+      const short=name==='Apollo Lunar Module'?'LM':name==='Lunar Reconnaissance Orbiter'?'LRO':name;const b=el('button','exh-model-tile',`<b>${esc(short)}</b><small>${esc(name)}</small>`);b.title=`${name} — ${desc}`;b.style.cssText='width:96px;height:96px;flex:0 0 96px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;vertical-align:top;margin:0 10px 10px 0;box-sizing:border-box;';
       b.addEventListener('click',()=>this.openModel({name,year:'—',status:'past',lat:0,lon:0,
         note:{it:desc,en:desc},source:'https://github.com/nasa/NASA-3D-Resources',
         model3d:{url:`models/${file}`,credit:'NASA 3D Resources',license:'Free and without copyright (NASA)'}}));
