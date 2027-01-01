@@ -709,8 +709,11 @@
             const geo = new THREE.SphereGeometry(data.radiusAU * AU_SCALE, 32, 32);
             const texKey = textureKeyMap[data.name];
 			const planetTexture = textures[texKey] ? textures[texKey].low : null;
+            const bumpScales = { 'Mercurio': 2.5, 'Terra': 1.5, 'Marte': 2.5 };
 			const mat = new THREE.MeshStandardMaterial({
 				map: planetTexture,
+				bumpMap: bumpScales[data.name] ? planetTexture : null,
+				bumpScale: bumpScales[data.name] || 0,
 				color: planetTexture ? 0xffffff : data.color,
 				roughness: 1.0,
 				metalness: 0.0
@@ -718,6 +721,20 @@
             const mesh = new THREE.Mesh(geo, mat);
 			mesh.userData.currentLOD = 'low';
             scene.add(mesh);
+
+            // Nuvole Terra: strato separato in lenta rotazione
+            if (data.name === 'Terra') {
+                const cloudTex = new THREE.TextureLoader().load('Texture/Planets/4k_earth_clouds.jpg');
+                const clouds = new THREE.Mesh(
+                    new THREE.SphereGeometry(data.radiusAU * AU_SCALE * 1.015, 48, 48),
+                    new THREE.MeshStandardMaterial({
+                        color: 0xffffff, alphaMap: cloudTex, transparent: true,
+                        opacity: 0.85, depthWrite: false, roughness: 1.0, metalness: 0.0
+                    })
+                );
+                mesh.add(clouds);
+                window.__earthClouds = clouds;
+            }
 
             // Atmosfera: guscio Fresnel che brilla sul bordo
             const atmosphereDefs = {
@@ -834,7 +851,56 @@
 				const ring = new THREE.Mesh(ringGeo, ringMat);
 				ring.rotation.x = Math.PI / 2.2;
 				ring.userData.currentLOD = 'low';
+				ring.userData.isRing = true;
 				mesh.add(ring);
+
+                // Ombre analitiche: anelli sul pianeta e pianeta sugli anelli
+                const planetRadiusScene = data.radiusAU * AU_SCALE;
+                const ringTilt = Math.PI / 2.2;
+                const ringNormal = new THREE.Vector3(0, -Math.sin(ringTilt), Math.cos(ringTilt));
+                const shadowUniforms = {
+                    uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+                    uRingNormal: { value: ringNormal },
+                    uRadius: { value: planetRadiusScene }
+                };
+                mat.onBeforeCompile = (sh) => {
+                    Object.assign(sh.uniforms, shadowUniforms);
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;')
+                        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;');
+                    sh.fragmentShader = sh.fragmentShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vObjPos;\nuniform vec3 uSunDir;\nuniform vec3 uRingNormal;\nuniform float uRadius;')
+                        .replace('#include <color_fragment>', `#include <color_fragment>
+                            {
+                                vec3 p = vObjPos / uRadius;
+                                float denom = dot(uSunDir, uRingNormal);
+                                if (abs(denom) > 0.001) {
+                                    float t = -dot(p, uRingNormal) / denom;
+                                    if (t > 0.0) {
+                                        float d = length(p + uSunDir * t);
+                                        float ringShadow = smoothstep(1.18, 1.28, d) * (1.0 - smoothstep(2.18, 2.28, d));
+                                        diffuseColor.rgb *= 1.0 - ringShadow * 0.55;
+                                    }
+                                }
+                            }`);
+                };
+                ringMat.onBeforeCompile = (sh) => {
+                    Object.assign(sh.uniforms, shadowUniforms);
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vRingPos;')
+                        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRingPos = position;');
+                    sh.fragmentShader = sh.fragmentShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vRingPos;\nuniform vec3 uSunDir;\nuniform float uRadius;')
+                        .replace('#include <color_fragment>', `#include <color_fragment>
+                            {
+                                vec3 p = vRingPos / uRadius;
+                                float along = dot(p, uSunDir);
+                                float perp = length(p - uSunDir * along);
+                                float planetShadow = (1.0 - smoothstep(0.92, 1.05, perp)) * step(along, 0.0);
+                                diffuseColor.rgb *= 1.0 - planetShadow * 0.8;
+                            }`);
+                };
+                mesh.userData.ringShadowUniforms = shadowUniforms;
 			}
 
             // Orbit path (ellipse)
@@ -1019,8 +1085,10 @@
 				if (satData.textured && satData.name === 'Luna') {
 					mat = new THREE.MeshStandardMaterial({
 						map: textures.moon.low,
-						roughness: 0.8,
-						metalness: 0.05
+						bumpMap: textures.moon.low,
+						bumpScale: 3.0,
+						roughness: 1.0,
+						metalness: 0.0
 					});
 				} else {
 					mat = new THREE.MeshStandardMaterial({
@@ -2272,17 +2340,19 @@
 
 				if (planetDist < LOD_THRESHOLD && planet.mesh.userData.currentLOD === 'low' && texData.high) {
 					planet.mesh.material.map = texData.high;
+					if (planet.mesh.material.bumpMap) planet.mesh.material.bumpMap = texData.high;
 					planet.mesh.material.needsUpdate = true;
 					planet.mesh.userData.currentLOD = 'high';
 				} else if (planetDist >= LOD_THRESHOLD && planet.mesh.userData.currentLOD === 'high') {
 					planet.mesh.material.map = texData.low;
+					if (planet.mesh.material.bumpMap) planet.mesh.material.bumpMap = texData.low;
 					planet.mesh.material.needsUpdate = true;
 					planet.mesh.userData.currentLOD = 'low';
 				}
 
 				// Saturn ring LOD
 				if (planet.name === 'Saturno') {
-					const ring = planet.mesh.children[0];
+					const ring = planet.mesh.children.find(c => c.userData && c.userData.isRing);
 					if (ring && ring.userData) {
 						if (planetDist < LOD_THRESHOLD && ring.userData.currentLOD === 'low') {
 							ring.material.map = textures.saturnRing.high;
@@ -2292,6 +2362,7 @@
 							ring.material.map = textures.saturnRing.low;
 							ring.material.needsUpdate = true;
 							ring.userData.currentLOD = 'low';
+				ring.userData.isRing = true;
 						}
 					}
 				}
@@ -2305,10 +2376,12 @@
 
 				if (planetDist < LOD_THRESHOLD && planet.mesh.userData.currentLOD === 'low' && texData.high) {
 					planet.mesh.material.map = texData.high;
+					if (planet.mesh.material.bumpMap) planet.mesh.material.bumpMap = texData.high;
 					planet.mesh.material.needsUpdate = true;
 					planet.mesh.userData.currentLOD = 'high';
 				} else if (planetDist >= LOD_THRESHOLD && planet.mesh.userData.currentLOD === 'high') {
 					planet.mesh.material.map = texData.low;
+					if (planet.mesh.material.bumpMap) planet.mesh.material.bumpMap = texData.low;
 					planet.mesh.material.needsUpdate = true;
 					planet.mesh.userData.currentLOD = 'low';
 				}
@@ -2320,10 +2393,12 @@
 					const satDist = camera.position.distanceTo(sat.mesh.position);
 					if (satDist < LOD_THRESHOLD && sat.mesh.userData.currentLOD === 'low') {
 						sat.mesh.material.map = textures.moon.high;
+						sat.mesh.material.bumpMap = textures.moon.high;
 						sat.mesh.material.needsUpdate = true;
 						sat.mesh.userData.currentLOD = 'high';
 					} else if (satDist >= LOD_THRESHOLD && sat.mesh.userData.currentLOD === 'high') {
 						sat.mesh.material.map = textures.moon.low;
+						sat.mesh.material.bumpMap = textures.moon.low;
 						sat.mesh.material.needsUpdate = true;
 						sat.mesh.userData.currentLOD = 'low';
 					}
@@ -2416,6 +2491,7 @@
 			kuiperBelt.children.forEach(child => { child.scale.setScalar(asteroidScale * 0.8); });
 			
 			
+            if (window.__earthClouds) window.__earthClouds.rotation.y += delta * 0.004;
             if (window.__starMaterial) window.__starMaterial.uniforms.uTime.value = performance.now() / 1000;
             if (window.__coronaLayers) {
                 const t = performance.now() / 1000;
@@ -2432,6 +2508,8 @@
                 if (atmo) atmo.material.uniforms.uSunDir.value.copy(planet.mesh.position).normalize().negate();
                 const atmoInner = planet.mesh.userData.atmosphereInner;
                 if (atmoInner) atmoInner.material.uniforms.uSunDir.value.copy(planet.mesh.position).normalize().negate();
+                const ringShadow = planet.mesh.userData.ringShadowUniforms;
+                if (ringShadow) ringShadow.uSunDir.value.copy(planet.mesh.position).normalize().negate();
             });
             composer.render();
         }
