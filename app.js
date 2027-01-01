@@ -340,7 +340,7 @@
             skyTex.colorSpace = THREE.SRGBColorSpace;
             const sky = new THREE.Mesh(
                 new THREE.SphereGeometry(1800, 48, 32),
-                new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, transparent: true, opacity: 0.32, depthWrite: false })
+                new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, transparent: true, opacity: 0.45, depthWrite: false })
             );
             sky.name = 'Starfield'; sky.rotation.z = 0.9; sky.rotation.x = 0.35;
             scene.add(sky);
@@ -466,16 +466,25 @@
             asteroidGroup.userData.material = asteroidMaterial;
             asteroidGroup.userData.needsTexture = true;
 
+            const kirkwoodGaps = [2.50, 2.82, 2.95, 3.28]; // risonanze con Giove (UA)
             for (let i = 0; i < count; i++) {
                 const angle = Math.random() * Math.PI * 2;
-                const dist = innerRadius + Math.random() * (outerRadius - innerRadius);
+                let distAU = innerAU + Math.random() * (outerAU - innerAU);
+                if (outerAU < 10) {
+                    let guard = 0;
+                    while (kirkwoodGaps.some(g => Math.abs(distAU - g) < 0.035) && guard++ < 20) {
+                        distAU = innerAU + Math.random() * (outerAU - innerAU);
+                    }
+                }
+                const dist = distAU * AU_SCALE;
                 const templateIdx = Math.floor(Math.random() * templateCount);
 
                 const mesh = new THREE.Mesh(templates[templateIdx], asteroidMaterial);
 
                 mesh.position.x = Math.cos(angle) * dist;
                 mesh.position.z = Math.sin(angle) * dist;
-                mesh.position.y = (Math.random() - 0.5) * ySpread;
+                mesh.position.y = ((Math.random() + Math.random() + Math.random()) / 3 - 0.5) * ySpread;
+                mesh.scale.setScalar(0.5 + Math.pow(Math.random(), 2) * 1.6);
 
                 // Rotazione casuale per varietà visiva
                 mesh.rotation.x = Math.random() * Math.PI * 2;
@@ -722,6 +731,28 @@
 			mesh.userData.currentLOD = 'low';
             scene.add(mesh);
 
+            // Luci notturne Terra (texture Solar System Scope, CC BY 4.0)
+            if (data.name === 'Terra') {
+                const nightTex = new THREE.TextureLoader().load('Texture/Planets/4k_earth_nightmap.jpg');
+                nightTex.wrapS = THREE.RepeatWrapping;
+                mat.emissive = new THREE.Color(0xffcc88);
+                mat.emissiveMap = nightTex;
+                mat.emissiveIntensity = 1.4;
+                const nightUniforms = { uSunDirNight: { value: new THREE.Vector3(1, 0, 0) } };
+                mat.onBeforeCompile = (sh) => {
+                    Object.assign(sh.uniforms, nightUniforms);
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vNightNormal;')
+                        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvNightNormal = normalize(mat3(modelMatrix) * objectNormal);');
+                    sh.fragmentShader = sh.fragmentShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vNightNormal;\nuniform vec3 uSunDirNight;')
+                        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+                            totalEmissiveRadiance *= 1.0 - smoothstep(-0.08, 0.18, dot(normalize(vNightNormal), uSunDirNight));`);
+                };
+                mesh.userData.nightUniforms = nightUniforms;
+                mesh.userData.nightTexture = nightTex;
+            }
+
             // Nuvole Terra: strato separato in lenta rotazione
             if (data.name === 'Terra') {
                 const cloudTex = new THREE.TextureLoader().load('Texture/Planets/4k_earth_clouds.jpg');
@@ -734,6 +765,49 @@
                 );
                 mesh.add(clouds);
                 window.__earthClouds = clouds;
+            }
+
+            // Ombra di Io su Giove (analitica)
+            if (data.name === 'Giove') {
+                const ioUniforms = {
+                    uIoPos: { value: new THREE.Vector3(1e9, 0, 0) },
+                    uIoRadius: { value: 0 },
+                    uSunDirIo: { value: new THREE.Vector3(1, 0, 0) }
+                };
+                mat.onBeforeCompile = (sh) => {
+                    Object.assign(sh.uniforms, ioUniforms);
+                    sh.vertexShader = sh.vertexShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vIoWorldPos;')
+                        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvIoWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+                    sh.fragmentShader = sh.fragmentShader
+                        .replace('#include <common>', '#include <common>\nvarying vec3 vIoWorldPos;\nuniform vec3 uIoPos;\nuniform float uIoRadius;\nuniform vec3 uSunDirIo;')
+                        .replace('#include <color_fragment>', `#include <color_fragment>
+                            {
+                                vec3 toIo = uIoPos - vIoWorldPos;
+                                float along = dot(toIo, uSunDirIo);
+                                float perp = length(toIo - uSunDirIo * along);
+                                float ioShadow = (1.0 - smoothstep(uIoRadius * 0.85, uIoRadius * 1.15, perp)) * step(0.0, along);
+                                diffuseColor.rgb *= 1.0 - ioShadow * 0.75;
+                            }`);
+                };
+                mesh.userData.ioUniforms = ioUniforms;
+            }
+
+            // Anelli tenui Urano (quasi verticali) e Nettuno
+            if (data.name === 'Urano' || data.name === 'Nettuno') {
+                const isUranus = data.name === 'Urano';
+                const rIn = data.radiusAU * AU_SCALE * (isUranus ? 1.65 : 1.7);
+                const rOut = data.radiusAU * AU_SCALE * (isUranus ? 1.95 : 2.3);
+                const faintRing = new THREE.Mesh(
+                    new THREE.RingGeometry(rIn, rOut, 96, 1),
+                    new THREE.MeshBasicMaterial({
+                        color: isUranus ? 0xbfe8ee : 0x8aa8dd, side: THREE.DoubleSide,
+                        transparent: true, opacity: isUranus ? 0.22 : 0.14, depthWrite: false
+                    })
+                );
+                if (isUranus) { faintRing.rotation.x = 0.28; faintRing.rotation.z = 0.18; }
+                else faintRing.rotation.x = Math.PI / 2.2;
+                mesh.add(faintRing);
             }
 
             // Atmosfera: guscio Fresnel che brilla sul bordo
@@ -1090,6 +1164,29 @@
 						roughness: 1.0,
 						metalness: 0.0
 					});
+					const eclipseUniforms = {
+						uEarthPos: { value: new THREE.Vector3(1e9, 0, 0) },
+						uEarthRadius: { value: 0 },
+						uSunDirEclipse: { value: new THREE.Vector3(1, 0, 0) }
+					};
+					mat.onBeforeCompile = (sh) => {
+						Object.assign(sh.uniforms, eclipseUniforms);
+						sh.vertexShader = sh.vertexShader
+							.replace('#include <common>', '#include <common>\nvarying vec3 vEclipseWorldPos;')
+							.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvEclipseWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+						sh.fragmentShader = sh.fragmentShader
+							.replace('#include <common>', '#include <common>\nvarying vec3 vEclipseWorldPos;\nuniform vec3 uEarthPos;\nuniform float uEarthRadius;\nuniform vec3 uSunDirEclipse;')
+							.replace('#include <color_fragment>', `#include <color_fragment>
+								{
+									vec3 toEarth = uEarthPos - vEclipseWorldPos;
+									float along = dot(toEarth, uSunDirEclipse);
+									float perp = length(toEarth - uSunDirEclipse * along);
+									float eclipse = (1.0 - smoothstep(uEarthRadius * 0.9, uEarthRadius * 1.25, perp)) * step(0.0, along);
+									diffuseColor.rgb *= 1.0 - eclipse * 0.82;
+									diffuseColor.rgb += vec3(0.45, 0.16, 0.08) * eclipse * 0.25;
+								}`);
+					};
+					window.__lunaEclipseUniforms = eclipseUniforms;
 				} else {
 					mat = new THREE.MeshStandardMaterial({
 						map: satelliteGenericTexture,
@@ -2205,6 +2302,76 @@
 		}, { passive: false });
 		
 
+        // === COMETA DI HALLEY ===
+        const halley = (() => {
+            const group = new THREE.Group();
+            const nucleus = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(0.012, 0),
+                new THREE.MeshStandardMaterial({ color: 0x9a8f80, roughness: 1 })
+            );
+            group.add(nucleus);
+            const coma = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: makeGlowTexture(), color: 0xbfe8ff, transparent: true,
+                blending: THREE.AdditiveBlending, opacity: 0.0, depthWrite: false
+            }));
+            group.add(coma);
+            const makeTailMaterial = (color) => new THREE.ShaderMaterial({
+                transparent: true, blending: THREE.AdditiveBlending,
+                depthWrite: false, side: THREE.DoubleSide,
+                uniforms: { uColor: { value: new THREE.Color(color) }, uOpacity: { value: 0 } },
+                vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+                fragmentShader: 'uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv; void main(){ float a = pow(vUv.y, 1.8) * uOpacity; gl_FragColor = vec4(uColor, a); }'
+            });
+            const tailMat = makeTailMaterial(0x9fd4ff);
+            const tail = new THREE.Mesh(new THREE.ConeGeometry(0.06, 1, 24, 1, true), tailMat);
+            tail.geometry.translate(0, -0.5, 0);
+            group.add(tail);
+            const dustMat = makeTailMaterial(0xffe0b3);
+            const dustTail = new THREE.Mesh(new THREE.ConeGeometry(0.1, 1, 24, 1, true), dustMat);
+            dustTail.geometry.translate(0, -0.5, 0);
+            group.add(dustTail);
+            scene.add(group);
+            // Orbita: a=17.8 UA, e=0.967, periodo 75.3 anni, perielio 1986-02-09
+            const a = 17.8 * AU_SCALE, e = 0.967;
+            const orbitPts = [];
+            for (let i = 0; i <= 256; i++) {
+                const nu = i / 256 * Math.PI * 2;
+                const r = a * (1 - e * e) / (1 + e * Math.cos(nu));
+                orbitPts.push(new THREE.Vector3(Math.cos(nu) * r, 0, Math.sin(nu) * r));
+            }
+            const orbitLine = new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints(orbitPts),
+                new THREE.LineBasicMaterial({ color: 0x4d7a9e, transparent: true, opacity: 0.28 })
+            );
+            orbitLine.rotation.x = THREE.MathUtils.degToRad(18);
+            orbitLine.rotation.z = THREE.MathUtils.degToRad(58);
+            scene.add(orbitLine);
+            return { group, coma, tail, dustTail, a, e, periodDays: 75.3 * 365.25, perihelionDays: -5110 };
+        })();
+
+        // === ETICHETTE CINEMATOGRAFICHE ===
+        const bodyLabels = [];
+        function makeBodyLabel(name, mesh) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.font = '300 30px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = 'rgba(220,232,245,0.95)';
+            ctx.fillText(name.toUpperCase(), 128, 30);
+            ctx.fillStyle = 'rgba(160,190,220,0.7)';
+            ctx.fillRect(127, 40, 2, 16);
+            const tex = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+                map: tex, transparent: true, opacity: 0, depthWrite: false, depthTest: false
+            }));
+            sprite.renderOrder = 10;
+            scene.add(sprite);
+            bodyLabels.push({ sprite, mesh });
+        }
+        makeBodyLabel('Sole', sun);
+        planets.forEach(pl => makeBodyLabel(pl.name, pl.mesh));
+
         function animate() {
             requestAnimationFrame(animate);
 
@@ -2215,6 +2382,7 @@
                 const dayStep = delta * speedMultiplier;
                 simulatedDays += dayStep;
 				const totalDays = daysFromJ2000 + simulatedDays;
+				window.__totalDays = totalDays;
 
                 // Update planet positions
                 planets.forEach(planet => {
@@ -2492,6 +2660,43 @@
 			
 			
             if (window.__earthClouds) window.__earthClouds.rotation.y += delta * 0.004;
+            // Ombre lune: Io su Giove, eclissi di Luna
+            const ioSat = satellites.find(sat => sat.name === 'Io');
+            const giovePlanet = planets.find(pl => pl.name === 'Giove');
+            if (ioSat && giovePlanet && giovePlanet.mesh.userData.ioUniforms) {
+                const u = giovePlanet.mesh.userData.ioUniforms;
+                u.uIoPos.value.copy(ioSat.mesh.position);
+                u.uIoRadius.value = ioSat.realRadius * ioSat.mesh.scale.x;
+                u.uSunDirIo.value.copy(giovePlanet.mesh.position).normalize().negate();
+            }
+            const terraPlanet = planets.find(pl => pl.name === 'Terra');
+            if (terraPlanet && window.__lunaEclipseUniforms) {
+                const u = window.__lunaEclipseUniforms;
+                u.uEarthPos.value.copy(terraPlanet.mesh.position);
+                u.uEarthRadius.value = terraPlanet.realRadius * terraPlanet.mesh.scale.x;
+                u.uSunDirEclipse.value.copy(terraPlanet.mesh.position).normalize().negate();
+            }
+            // Luci notturne: direzione Sole aggiornata
+            if (terraPlanet && terraPlanet.mesh.userData.nightUniforms) {
+                terraPlanet.mesh.userData.nightUniforms.uSunDirNight.value
+                    .copy(terraPlanet.mesh.position).normalize().negate();
+            }
+            // Rotazione assiale cinematografica: lenta e indipendente dalla velocità simulata.
+            // Terra: un giro in ~2 minuti reali; gli altri in proporzione al periodo vero, con limiti.
+            const cinematicPeriods = { 'Mercurio': 4222.6, 'Venere': -2802, 'Terra': 23.93, 'Marte': 24.62, 'Giove': 9.93, 'Saturno': 10.66, 'Urano': -17.24, 'Nettuno': 16.11 };
+            window.__rotationOffsets = window.__rotationOffsets || {};
+            planets.forEach(planet => {
+                const period = cinematicPeriods[planet.name];
+                if (!period) return;
+                const speed = THREE.MathUtils.clamp(23.93 / period, -0.25, 2.6) / 120;
+                const offset = ((window.__rotationOffsets[planet.name] || 0) + delta * speed) % 1;
+                window.__rotationOffsets[planet.name] = offset;
+                const texData = textures[planet.texKey];
+                if (texData) [texData.low, texData.high].forEach(t => {
+                    if (t) { t.wrapS = THREE.RepeatWrapping; t.offset.x = offset; }
+                });
+                if (planet.mesh.userData.nightTexture) planet.mesh.userData.nightTexture.offset.x = offset;
+            });
             if (window.__starMaterial) window.__starMaterial.uniforms.uTime.value = performance.now() / 1000;
             if (window.__coronaLayers) {
                 const t = performance.now() / 1000;
@@ -2510,6 +2715,40 @@
                 if (atmoInner) atmoInner.material.uniforms.uSunDir.value.copy(planet.mesh.position).normalize().negate();
                 const ringShadow = planet.mesh.userData.ringShadowUniforms;
                 if (ringShadow) ringShadow.uSunDir.value.copy(planet.mesh.position).normalize().negate();
+            });
+            // Cometa di Halley: posizione kepleriana, code anti-Sole
+            if (window.__totalDays !== undefined) {
+                const M = ((window.__totalDays - halley.perihelionDays) / halley.periodDays) * Math.PI * 2;
+                let E = M;
+                for (let i = 0; i < 6; i++) E = E - (E - halley.e * Math.sin(E) - M) / (1 - halley.e * Math.cos(E));
+                const x = halley.a * (Math.cos(E) - halley.e);
+                const z = halley.a * Math.sqrt(1 - halley.e * halley.e) * Math.sin(E);
+                const pos = new THREE.Vector3(x, 0, z)
+                    .applyEuler(new THREE.Euler(THREE.MathUtils.degToRad(18), 0, THREE.MathUtils.degToRad(58)));
+                halley.group.position.copy(pos);
+                const distAU = pos.length() / AU_SCALE;
+                const activity = THREE.MathUtils.clamp(2.2 / Math.max(distAU, 0.4) - 0.55, 0, 1.6);
+                halley.coma.material.opacity = activity * 0.75;
+                const comaScale = 0.12 + activity * 0.35;
+                halley.coma.scale.set(comaScale, comaScale, 1);
+                const antiSun = pos.clone().normalize();
+                const tailLen = activity * 2.4;
+                [halley.tail, halley.dustTail].forEach((t, i) => {
+                    t.scale.set(1 + activity, Math.max(tailLen * (i ? 0.7 : 1), 0.001), 1 + activity);
+                    t.material.uniforms.uOpacity.value = activity * (i ? 0.35 : 0.65);
+                    t.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), antiSun);
+                    if (i) t.rotateY(0.22);
+                });
+            }
+            // Etichette: scala e dissolvenza con la distanza
+            bodyLabels.forEach(({ sprite, mesh }) => {
+                const dist = camera.position.distanceTo(mesh.position);
+                sprite.position.copy(mesh.position);
+                sprite.position.y += dist * 0.035;
+                const s = dist * 0.09;
+                sprite.scale.set(s, s / 4, 1);
+                sprite.material.opacity = THREE.MathUtils.clamp(
+                    THREE.MathUtils.mapLinear(dist, 0.4, 2.2, 0, 0.9), 0, 0.9);
             });
             composer.render();
         }
