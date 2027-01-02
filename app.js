@@ -2751,51 +2751,153 @@
               planets: [['b', 0.034, 3.9, '#c98a5c'], ['c', 0.045, 7.3, '#d9a86a'], ['d', 0.06, 13.3, '#b58a5c'],
                         ['e', 0.078, 22.4, '#8a9bb5'], ['f', 0.11, 129.9, '#4d8fd6']] }
         ];
-        extraPanel.querySelector('#exo-btn').addEventListener('click', () => {
-            const body = openModal('Esopianeti', `
-                <canvas id="exo-canvas" width="860" height="300" style="width:100%;background:#04060c;border-radius:12px"></canvas>
-                <div style="display:flex;gap:10px;margin:12px 0;flex-wrap:wrap">
-                    ${EXO_SYSTEMS.map((sys, i) =>
-                        `<button data-exo="${i}" style="background:#101a2c;color:#dce8f5;border:1px solid rgba(140,180,220,.4);border-radius:999px;padding:8px 14px;cursor:pointer">${sys.name} · ${sys.dist}</button>`).join('')}
-                </div>
-                <div id="exo-desc" style="line-height:1.5"></div>
-                <div style="opacity:.65;font-size:12px;margin-top:8px">Orbite in scala relativa, tempi accelerati. Verde/azzurro: zona abitabile approssimata.</div>`);
-            let current = 0;
-            const cv = body.querySelector('#exo-canvas');
-            const ctx = cv.getContext('2d');
-            const setDesc = () => {
-                const sys = EXO_SYSTEMS[current];
-                body.querySelector('#exo-desc').innerHTML =
-                    `<strong>${sys.name}</strong> — ${sys.desc}<br><span style="color:#8fc3ee">` +
-                    sys.planets.map(([n, au, days]) => `${sys.name.split(' ')[0]}-${n}: ${au} UA, ${days} giorni`).join(' · ') + '</span>';
-            };
-            body.querySelectorAll('button[data-exo]').forEach(btn =>
-                btn.addEventListener('click', () => { current = parseInt(btn.dataset.exo); setDesc(); }));
-            setDesc();
-            const drawExo = (t) => {
-                const sys = EXO_SYSTEMS[current];
-                ctx.clearRect(0, 0, cv.width, cv.height);
-                const cx = cv.width / 2, cy = cv.height / 2;
-                const maxAU = Math.max(...sys.planets.map(p => p[1]));
-                const scale = 128 / maxAU;
-                sys.planets.forEach(([name, au, days, color], i) => {
-                    const r = au * scale;
-                    ctx.strokeStyle = 'rgba(140,180,220,.25)';
-                    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-                    const ang = t / 1000 * (2.2 / Math.sqrt(days)) + i * 1.7;
-                    const x = cx + Math.cos(ang) * r, y = cy + Math.sin(ang) * r * 0.62;
-                    ctx.fillStyle = color;
-                    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
-                    ctx.fillStyle = '#dce8f5'; ctx.font = '12px system-ui'; ctx.textAlign = 'center';
-                    ctx.fillText(name, x, y - 10);
+        // === 7. ESOPIANETI NEL SIMULATORE ===
+        const exoState = { group: null, planets: [], active: false, savedCam: null, savedTarget: null };
+        const exoReturnBtn = document.createElement('button');
+        exoReturnBtn.textContent = 'Torna al Sistema Solare';
+        exoReturnBtn.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:64px;z-index:45;display:none;background:rgba(8,14,24,.85);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:9px 18px;cursor:pointer;font-size:13px;backdrop-filter:blur(10px)';
+        document.body.appendChild(exoReturnBtn);
+        const exoInfo = document.createElement('div');
+        exoInfo.style.cssText = 'position:fixed;right:22px;top:110px;z-index:45;display:none;width:300px;background:rgba(8,14,24,.78);border:1px solid rgba(140,180,220,.22);border-radius:14px;padding:18px;color:#dce8f5;backdrop-filter:blur(10px);font-size:13px;line-height:1.55';
+        document.body.appendChild(exoInfo);
+        function exoTexture(color) {
+            const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+            const x = c.getContext('2d');
+            x.fillStyle = color; x.fillRect(0, 0, 256, 128);
+            for (let i = 0; i < 900; i++) {
+                x.fillStyle = `rgba(${Math.random() > .5 ? '255,255,255' : '0,0,0'},${Math.random() * .12})`;
+                x.beginPath();
+                x.ellipse(Math.random() * 256, Math.random() * 128, 4 + Math.random() * 22, 2 + Math.random() * 6, 0, 0, 7);
+                x.fill();
+            }
+            return new THREE.CanvasTexture(c);
+        }
+        function travelToExo(sys) {
+            if (exoState.group) { scene.remove(exoState.group); exoState.group.visible = true; }
+            const origin = new THREE.Vector3(30000, 0, 0);
+            const group = new THREE.Group();
+            group.position.copy(origin);
+            const maxAU = Math.max(...sys.planets.map(pl => pl[1]));
+            const scale = 46 / maxAU;
+            const starTex = new THREE.TextureLoader().load('Texture/Sun_Moon_Stars/2k_sun.jpg');
+            const star = new THREE.Mesh(
+                new THREE.SphereGeometry(2.6, 64, 48),
+                new THREE.MeshBasicMaterial({ map: starTex, color: new THREE.Color(sys.star) })
+            );
+            star.rotation.z = 0.18;
+            group.add(star);
+            const exoCorona = [];
+            [[6, 0.5, 0xffaa22], [10, 0.22, 0xffcc66], [17, 0.10, 0xff9944], [28, 0.045, 0xff7722]].forEach(([scale, opacity, color]) => {
+                const layer = new THREE.Sprite(new THREE.SpriteMaterial({
+                    map: makeGlowTexture(), color, transparent: true,
+                    blending: THREE.AdditiveBlending, opacity, depthWrite: false
+                }));
+                layer.scale.set(2.6 * scale, 2.6 * scale, 1);
+                layer.userData.baseScale = scale; layer.userData.baseOpacity = opacity;
+                star.add(layer); exoCorona.push(layer);
+            });
+            exoState.star = star; exoState.corona = exoCorona;
+            const light = new THREE.PointLight(new THREE.Color(sys.star), 2.2, 0, 0);
+            group.add(light);
+            // fascia zona abitabile approssimata: tra 0.55 e 1.4 volte la distanza del pianeta centrale
+            const hzMid = sys.planets[Math.floor(sys.planets.length / 2)][1] * scale;
+            const hz = new THREE.Mesh(
+                new THREE.RingGeometry(hzMid * 0.62, hzMid * 1.45, 96),
+                new THREE.MeshBasicMaterial({ color: 0x3fae7a, transparent: true, opacity: 0.028, side: THREE.DoubleSide, depthWrite: false })
+            );
+            hz.rotation.x = Math.PI / 2;
+            group.add(hz);
+            exoState.planets = sys.planets.map(([name, au, days, color], i) => {
+                const r = Math.max(au * scale, 5);
+                const pts = [];
+                for (let k = 0; k <= 128; k++) {
+                    const a = k / 128 * Math.PI * 2;
+                    pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
+                }
+                const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
+                const fadeColors = new Float32Array(pts.length * 3);
+                const phaseOffset = i * 0.7;
+                pts.forEach((pt, k) => {
+                    const t = k / pts.length;
+                    const fade = Math.pow(Math.max(0, Math.sin((t + phaseOffset) * Math.PI)), 2.0);
+                    fadeColors.set([fade, fade, fade], k * 3);
                 });
-                const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, sys.starR * 2.2);
-                grad.addColorStop(0, '#fff2d9'); grad.addColorStop(0.35, sys.star); grad.addColorStop(1, 'rgba(0,0,0,0)');
-                ctx.fillStyle = grad;
-                ctx.beginPath(); ctx.arc(cx, cy, sys.starR * 2.2, 0, Math.PI * 2); ctx.fill();
-                modalAnim = requestAnimationFrame(drawExo);
-            };
-            modalAnim = requestAnimationFrame(drawExo);
+                orbitGeo.setAttribute('color', new THREE.BufferAttribute(fadeColors, 3));
+                group.add(new THREE.Line(orbitGeo, new THREE.LineBasicMaterial({
+                    color: 0x7dd3fc, transparent: true, opacity: 0.25, vertexColors: true
+                })));
+                const mesh = new THREE.Mesh(
+                    new THREE.SphereGeometry(1.05, 48, 36),
+                    new THREE.MeshStandardMaterial({ map: exoTexture(color), roughness: 1, metalness: 0 })
+                );
+                mesh.userData.exo = { sys, name, au, days };
+                group.add(mesh);
+                return { mesh, r, days, phase: i * 1.7 };
+            });
+            scene.add(group);
+            exoState.group = group;
+            scene.children.filter(obj => obj.name === 'Starfield').forEach((obj, i) => {
+                obj.position.copy(origin);
+                if (!obj.userData.homeRotation) obj.userData.homeRotation = obj.rotation.clone();
+                const seed = sys.name.length * 1.37 + sys.planets.length;
+                obj.rotation.set(
+                    obj.userData.homeRotation.x + seed * 0.61 + i,
+                    obj.userData.homeRotation.y + seed * 1.13,
+                    obj.userData.homeRotation.z + seed * 0.37
+                );
+            });
+            if (!exoState.hidden) {
+                exoState.hidden = [];
+                scene.children.forEach(obj => {
+                    if (obj !== group && obj.visible && obj.name !== 'Starfield' && !obj.isLight) {
+                        exoState.hidden.push(obj);
+                        obj.visible = false;
+                    }
+                });
+            }
+            if (!exoState.active) {
+                exoState.savedCam = camera.position.clone();
+                exoState.savedTarget = controls.target.clone();
+            }
+            exoState.active = true;
+            camera.position.set(origin.x + 26, 38, 74); camera.far = 200000; camera.updateProjectionMatrix();
+            controls.target.copy(origin);
+            exoReturnBtn.style.display = 'block';
+            exoInfo.style.display = 'block';
+            exoInfo.innerHTML = `<div style="font-size:16px;margin-bottom:6px">${sys.name}</div>` +
+                `<div style="color:#a9c2da">${sys.desc}</div>` +
+                `<div style="color:#8fc3ee;margin-top:8px">${sys.planets.map(([n, au, d]) =>
+                    `${sys.name.split(' ')[0]}-${n}: ${au} UA, ${d} giorni`).join('<br>')}</div>` +
+                `<div style="opacity:.6;font-size:11px;margin-top:10px">A ${sys.dist}. Distanza e orbite in scala compressa: 39 anni luce reali sono 2,5 milioni di UA, impossibili da rendere in scala col Sistema Solare. Tempi accelerati. Aspetto dei pianeti: ricostruzione, nessuna foto reale esiste. Fascia verde: zona abitabile approssimata.</div>`;
+            const narration = document.getElementById('ai-narration');
+            if (narration) narration.textContent = `Siamo arrivati a ${sys.name}, a ${sys.dist} da casa. ${sys.desc}`;
+        }
+        exoReturnBtn.addEventListener('click', () => {
+            exoState.active = false;
+            (exoState.hidden || []).forEach(obj => { obj.visible = true; });
+            scene.children.filter(obj => obj.name === 'Starfield').forEach(obj => {
+                obj.position.set(0, 0, 0);
+                if (obj.userData.homeRotation) obj.rotation.copy(obj.userData.homeRotation);
+            });
+            exoState.hidden = null;
+            if (exoState.group) exoState.group.visible = false;
+            exoReturnBtn.style.display = 'none';
+            exoInfo.style.display = 'none';
+            if (exoState.savedCam) camera.position.copy(exoState.savedCam);
+            if (exoState.savedTarget) controls.target.copy(exoState.savedTarget);
+        });
+        const exoMenu = document.createElement('div');
+        exoMenu.style.cssText = 'position:fixed;right:22px;bottom:150px;z-index:46;display:none;flex-direction:column;gap:2px;padding:10px;background:rgba(8,14,24,.94);border:1px solid rgba(140,180,220,.25);border-radius:14px;backdrop-filter:blur(12px)';
+        EXO_SYSTEMS.forEach(sys => {
+            const btn = document.createElement('button');
+            btn.textContent = `${sys.name} · ${sys.dist}`;
+            btn.style.cssText = 'background:none;border:none;color:#dce8f5;font:inherit;font-size:14px;text-align:left;padding:9px 14px;border-radius:8px;cursor:pointer';
+            btn.addEventListener('click', () => { exoMenu.style.display = 'none'; travelToExo(sys); });
+            exoMenu.appendChild(btn);
+        });
+        document.body.appendChild(exoMenu);
+        extraPanel.querySelector('#exo-btn').addEventListener('click', () => {
+            exoMenu.style.display = exoMenu.style.display === 'flex' ? 'none' : 'flex';
         });
 
         // === 8. MODALITÀ FOTO ===
@@ -2919,6 +3021,23 @@
 
 
         function animate() {
+            if (exoState.active && exoState.group) {
+                const t = performance.now() / 1000;
+                if (camera.far < 200000) { camera.far = 200000; camera.updateProjectionMatrix(); }
+                if (exoState.star) exoState.star.rotation.y += 0.0016;
+                (exoState.corona || []).forEach((layer, i) => {
+                    if (i === 0) return;
+                    const pulse = 1 + Math.sin(t * 0.7 + i * 1.7) * 0.035;
+                    const sc = 2.6 * layer.userData.baseScale * pulse;
+                    layer.scale.set(sc, sc, 1);
+                    layer.material.opacity = layer.userData.baseOpacity * (1 + Math.sin(t * 0.9 + i * 2.3) * 0.12);
+                });
+                exoState.planets.forEach(pl => {
+                    const ang = t * (0.55 / Math.sqrt(pl.days)) + pl.phase;
+                    pl.mesh.position.set(Math.cos(ang) * pl.r, 0, Math.sin(ang) * pl.r);
+                    pl.mesh.rotation.y = t * 0.25;
+                });
+            }
             requestAnimationFrame(animate);
 
             const delta = clock.getDelta();
