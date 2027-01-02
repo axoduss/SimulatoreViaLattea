@@ -2570,25 +2570,173 @@
             eventsList.style.display = 'none';
             if (open) return;
             surfaceList.innerHTML = '<div style="font-weight:600;margin-bottom:8px">Guarda il cielo da…</div>' +
-                ['Luna', 'Marte', 'Terra', 'Titano'].map(name =>
+                ['Luna', 'Marte', 'Titano'].map(name =>
                     `<button data-body="${name}" style="display:block;width:100%;text-align:left;background:none;border:none;color:#dce8f5;padding:6px 4px;cursor:pointer;font-size:13px">${name}</button>`
                 ).join('');
             surfaceList.querySelectorAll('button[data-body]').forEach(btn => {
                 btn.addEventListener('click', () => enterSurfaceView(btn.dataset.body));
             });
         });
+        const SURFACE_SCENES = {
+            Luna: { pano: 'Texture/Panorami/sfera-luna.jpg', tex: 'Texture/Sun_Moon_Stars/2k_moon.jpg', sky: 0x000000, fog: null, ground: 0x9a9a9a, sun: 0xffffff, earth: true, gravity: 1.62 },
+            Marte: { dem: 'Texture/Panorami/jezero-heightmap.png', soil: 'Texture/Panorami/suolo-marte.jpg', pano: 'Texture/Panorami/sfera-marte.jpg', tex: 'Texture/Planets/2k_mars.jpg', sky: 0x2a1608, fog: 0x8a5a34, ground: 0xb06a3c, sun: 0xffe8cc, gravity: 3.71 },
+            Titano: { pano: 'Texture/Panorami/sfera-titano.jpg', tex: 'Texture/Sun_Moon_Stars/titano.jpg', sky: 0x3a2408, fog: 0xb07a2a, ground: 0x8a6a34, sun: 0xffd9a0, gravity: 1.35 }
+        };
+        let surfaceScene = null, surfaceHidden = null, surfaceSaved = null;
+        let lookYaw = 0, lookPitch = 0.05, draggingLook = false, lastLook = null;
+        let walkPos = new THREE.Vector3(0, 0, 6), walkKeys = {};
+        let demData = null, jumpY = 0, jumpV = 0, flyMode = false, flyY = 0;
+        function terrainHeight(x, z) {
+            if (!demData) return 0;
+            const px = Math.floor(THREE.MathUtils.clamp(x / 920 + 0.5, 0, 1) * 511);
+            const py = Math.floor(THREE.MathUtils.clamp(z / 920 + 0.5, 0, 1) * 511);
+            return demData[(py * 512 + px) * 4] / 255 * 42 - 14 - 2.2;
+        }
+        window.addEventListener('keydown', e => { walkKeys[e.key.toLowerCase()] = true; });
+        window.addEventListener('keyup', e => { walkKeys[e.key.toLowerCase()] = false; });
+        renderer.domElement.addEventListener('pointerdown', e => {
+            if (!surfaceBody) return;
+            draggingLook = true; lastLook = [e.clientX, e.clientY];
+        });
+        window.addEventListener('pointermove', e => {
+            if (!draggingLook || !surfaceBody) return;
+            lookYaw -= (e.clientX - lastLook[0]) * 0.0035;
+            lookPitch = THREE.MathUtils.clamp(lookPitch - (e.clientY - lastLook[1]) * 0.003, -0.5, 1.1);
+            lastLook = [e.clientX, e.clientY];
+        });
+        window.addEventListener('pointerup', () => { draggingLook = false; });
         function enterSurfaceView(name) {
-            const sat = satellites.find(s2 => s2.name === name);
-            const planet = planets.find(pl => pl.name === name);
-            const target = sat || planet;
-            if (!target) return;
-            surfaceBody = { name, mesh: target.mesh, realRadius: target.realRadius };
+            const cfg = SURFACE_SCENES[name];
+            if (!cfg) return;
+            const origin = new THREE.Vector3(-30000, 0, 0);
+            const group = new THREE.Group();
+            group.position.copy(origin);
+            const panoTex = new THREE.TextureLoader().load(cfg.pano);
+            panoTex.colorSpace = THREE.SRGBColorSpace;
+            const pano = new THREE.Mesh(
+                new THREE.SphereGeometry(480, 64, 48, 0, Math.PI * 2, 0, Math.PI * 0.52),
+                new THREE.MeshBasicMaterial({ map: panoTex, side: THREE.BackSide, fog: false })
+            );
+            pano.rotation.y = Math.PI + 0.8;
+            group.add(pano);
+            if (cfg.dem) {
+                const demImg = new Image();
+                demImg.onload = () => {
+                    const dc = document.createElement('canvas'); dc.width = dc.height = 512;
+                    const dx = dc.getContext('2d'); dx.drawImage(demImg, 0, 0);
+                    const dd = dx.getImageData(0, 0, 512, 512).data; demData = dd;
+                    const geo = new THREE.PlaneGeometry(920, 920, 220, 220);
+                    const pos = geo.attributes.position;
+                    for (let i = 0; i < pos.count; i++) {
+                        const px = Math.floor((pos.getX(i) / 920 + 0.5) * 511);
+                        const py = Math.floor((0.5 - pos.getY(i) / 920) * 511);
+                        pos.setZ(i, dd[(py * 512 + px) * 4] / 255 * 42 - 14);
+                    }
+                    geo.computeVertexNormals();
+                    const gtex = new THREE.TextureLoader().load(cfg.soil || cfg.tex);
+                    gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping; gtex.repeat.set(9, 9);
+                    const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+                        map: gtex, color: cfg.ground, roughness: 1, metalness: 0
+                    }));
+                    terrain.rotation.x = -Math.PI / 2;
+                    terrain.position.y = -2.2;
+                    group.add(terrain);
+                };
+                demImg.src = cfg.dem;
+            }
+            const tex = new THREE.TextureLoader().load(cfg.tex);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(14, 14);
+            const groundGeo = new THREE.CircleGeometry(420, 96, 0, Math.PI * 2);
+            const posAttr = groundGeo.attributes.position;
+            for (let i = 0; i < posAttr.count; i++) {
+                const x = posAttr.getX(i), y = posAttr.getY(i);
+                const d = Math.hypot(x, y);
+                const h = d < 14 ? 0 : (Math.sin(x * 0.05) * Math.cos(y * 0.045) * 3.2 +
+                    Math.sin(x * 0.013 + y * 0.017) * 9) * Math.min(1, (d - 14) / 90);
+                posAttr.setZ(i, h);
+            }
+            groundGeo.computeVertexNormals();
+            const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({
+                map: tex, color: cfg.ground, roughness: 1, metalness: 0
+            }));
+            ground.rotation.x = -Math.PI / 2;
+            if (!cfg.dem) group.add(ground);
+            const rockMat = new THREE.MeshStandardMaterial({ color: cfg.ground, roughness: 1, flatShading: true });
+            const sunPos = new THREE.Vector3(180, 95, -260);
+            group.add(new THREE.PointLight(cfg.sun, 2.4, 0, 0)).children;
+            const dirLight = new THREE.DirectionalLight(cfg.sun, 3.4);
+            dirLight.position.copy(sunPos);
+            group.add(dirLight);
+            group.add(new THREE.HemisphereLight(cfg.sky === 0 ? 0x222233 : cfg.sky, cfg.ground, 1.25));
+            group.add(new THREE.AmbientLight(0xffffff, 0.35));
+            if (cfg.earth) {
+                const earthTex = new THREE.TextureLoader().load('Texture/Planets/2k_earth_daymap.jpg');
+                const earth = new THREE.Mesh(
+                    new THREE.SphereGeometry(11, 48, 36),
+                    new THREE.MeshStandardMaterial({ map: earthTex, roughness: 0.9 })
+                );
+                earth.position.set(-150, 130, -240);
+                group.add(earth);
+            }
+            scene.add(group);
+            surfaceScene = group;
+            surfaceHidden = [];
+            scene.children.forEach(obj => {
+                if (obj !== group && obj.visible && !obj.isLight) {
+                    if (obj.name === 'Starfield') {
+                        obj.position.copy(origin);
+                        if (cfg.sky !== 0) { surfaceHidden.push(obj); obj.visible = false; }
+                    } else { surfaceHidden.push(obj); obj.visible = false; }
+                }
+            });
+            surfaceSaved = {
+                cam: camera.position.clone(), target: controls.target.clone(),
+                bg: scene.background, fog: scene.fog
+            };
+            scene.background = new THREE.Color(cfg.sky);
+            scene.fog = cfg.fog ? new THREE.Fog(cfg.fog, 60, 430) : null;
+            surfaceBody = { name };
+            lookYaw = 0.6; lookPitch = 0.04; walkPos.set(0, 0, 6); jumpY = 0; jumpV = 0; flyMode = false; flyY = 0; demData = null;
+            camera.position.set(origin.x, 1.8, origin.z + 6);
+            camera.far = 200000; camera.updateProjectionMatrix();
             surfaceList.style.display = 'none';
             extraPanel.querySelector('#surface-btn').textContent = '✕ Esci dalla superficie (' + name + ')';
             controls.enabled = false;
+            let pad = document.getElementById('surface-pad');
+            if (!pad) {
+                pad = document.createElement('div'); pad.id = 'surface-pad';
+                pad.style.cssText = 'position:fixed;left:18px;bottom:110px;z-index:55;display:grid;grid-template-columns:repeat(3,44px);gap:6px';
+                const mk = (label, key) => {
+                    const b = document.createElement('button'); b.textContent = label;
+                    b.style.cssText = 'height:44px;border-radius:12px;border:1px solid rgba(140,180,220,.4);background:rgba(8,12,22,.72);color:#dce8f5;font-size:15px;cursor:pointer;backdrop-filter:blur(8px)';
+                    b.addEventListener('pointerdown', e => { e.preventDefault(); walkKeys[key] = true; });
+                    ['pointerup','pointerleave','pointercancel'].forEach(ev => b.addEventListener(ev, () => { walkKeys[key] = false; }));
+                    return b;
+                };
+                pad.append(document.createElement('span'), mk('↑','w'), document.createElement('span'),
+                    mk('←','a'), mk('↓','s'), mk('→','d'),
+                    mk('Salta',' '), mk('Vola','f'), mk('Su','e'));
+                document.body.appendChild(pad);
+            }
+            pad.style.display = 'grid';
+            const narration = document.getElementById('ai-narration');
+            if (narration) narration.textContent = `Sei sulla superficie di ${name} · gravità ${cfg.gravity.toFixed(2).replace('.', ',')} m/s² ·  Trascina per guardare, WASD o frecce per camminare, Shift per correre, Spazio per saltare, F per volare (Q/E giù/su).`;
         }
         function exitSurfaceView() {
+            if (surfaceScene) { scene.remove(surfaceScene); surfaceScene = null; }
+            (surfaceHidden || []).forEach(obj => { obj.visible = true; });
+            surfaceHidden = null;
+            scene.children.filter(obj => obj.name === 'Starfield')
+                .forEach(obj => obj.position.set(0, 0, 0));
+            if (surfaceSaved) {
+                camera.position.copy(surfaceSaved.cam);
+                controls.target.copy(surfaceSaved.target);
+                scene.background = surfaceSaved.bg;
+                scene.fog = surfaceSaved.fog;
+            }
             surfaceBody = null;
+            const pad = document.getElementById('surface-pad');
+            if (pad) pad.style.display = 'none';
             controls.enabled = true;
             extraPanel.querySelector('#surface-btn').textContent = 'Dalla superficie';
         }
@@ -2772,7 +2920,7 @@
             }
             return new THREE.CanvasTexture(c);
         }
-        function travelToExo(sys) {
+        function travelToExoNow(sys) {
             if (exoState.group) { scene.remove(exoState.group); exoState.group.visible = true; }
             const origin = new THREE.Vector3(30000, 0, 0);
             const group = new THREE.Group();
@@ -2869,10 +3017,75 @@
                 `<div style="color:#8fc3ee;margin-top:8px">${sys.planets.map(([n, au, d]) =>
                     `${sys.name.split(' ')[0]}-${n}: ${au} UA, ${d} giorni`).join('<br>')}</div>` +
                 `<div style="opacity:.6;font-size:11px;margin-top:10px">A ${sys.dist}. Distanza e orbite in scala compressa: 39 anni luce reali sono 2,5 milioni di UA, impossibili da rendere in scala col Sistema Solare. Tempi accelerati. Aspetto dei pianeti: ricostruzione, nessuna foto reale esiste. Fascia verde: zona abitabile approssimata.</div>`;
+            let pad = document.getElementById('surface-pad');
+            if (!pad) {
+                pad = document.createElement('div'); pad.id = 'surface-pad';
+                pad.style.cssText = 'position:fixed;left:18px;bottom:110px;z-index:55;display:grid;grid-template-columns:repeat(3,44px);gap:6px';
+                const mk = (label, key) => {
+                    const b = document.createElement('button'); b.textContent = label;
+                    b.style.cssText = 'height:44px;border-radius:12px;border:1px solid rgba(140,180,220,.4);background:rgba(8,12,22,.72);color:#dce8f5;font-size:15px;cursor:pointer;backdrop-filter:blur(8px)';
+                    b.addEventListener('pointerdown', e => { e.preventDefault(); walkKeys[key] = true; });
+                    ['pointerup','pointerleave','pointercancel'].forEach(ev => b.addEventListener(ev, () => { walkKeys[key] = false; }));
+                    return b;
+                };
+                pad.append(document.createElement('span'), mk('↑','w'), document.createElement('span'),
+                    mk('←','a'), mk('↓','s'), mk('→','d'),
+                    mk('Salta',' '), mk('Vola','f'), mk('Su','e'));
+                document.body.appendChild(pad);
+            }
+            pad.style.display = 'grid';
             const narration = document.getElementById('ai-narration');
             if (narration) narration.textContent = `Siamo arrivati a ${sys.name}, a ${sys.dist} da casa. ${sys.desc}`;
         }
+        const warpOverlay = document.createElement('div');
+        warpOverlay.style.cssText = 'position:fixed;inset:0;z-index:60;pointer-events:none;opacity:0;background:radial-gradient(circle at center, transparent 30%, rgba(2,4,10,.92) 78%)';
+        document.body.appendChild(warpOverlay);
+        function cameraWarp(switchFn, arrivePos, arriveTarget) {
+            const startPos = camera.position.clone();
+            const startTarget = controls.target.clone();
+            const pullDir = startPos.clone().sub(startTarget).normalize();
+            const pulledPos = startTarget.clone().add(pullDir.multiplyScalar(startPos.distanceTo(startTarget) * 3.2 + 60));
+            const t0 = performance.now();
+            const dur = 2600;
+            let switched = false;
+            let midPos = null, midTarget = null;
+            function step(now) {
+                const k = Math.min(1, (now - t0) / dur);
+                if (k < 0.45) {
+                    const e = 1 - Math.pow(1 - k / 0.45, 3);
+                    camera.position.lerpVectors(startPos, pulledPos, e);
+                    controls.target.copy(startTarget);
+                    warpOverlay.style.opacity = String(e * 0.95);
+                } else {
+                    if (!switched) {
+                        switched = true;
+                        switchFn();
+                        midTarget = controls.target.clone();
+                        const dir = camera.position.clone().sub(midTarget).normalize();
+                        midPos = midTarget.clone().add(dir.multiplyScalar(camera.position.distanceTo(midTarget) * 3.2 + 60));
+                        camera.position.copy(midPos);
+                    }
+                    const e = 1 - Math.pow(1 - (k - 0.45) / 0.55, 3);
+                    camera.position.lerpVectors(midPos, arrivePos || camera.position.clone(), e);
+                    if (arriveTarget) controls.target.lerpVectors(midTarget, arriveTarget, e);
+                    warpOverlay.style.opacity = String((1 - e) * 0.95);
+                }
+                if (k < 1) requestAnimationFrame(step);
+                else warpOverlay.style.opacity = '0';
+            }
+            requestAnimationFrame(step);
+        }
+        function travelToExo(sys) {
+            const origin = new THREE.Vector3(30000, 0, 0);
+            cameraWarp(() => travelToExoNow(sys),
+                new THREE.Vector3(origin.x + 26, 38, 74), origin);
+        }
         exoReturnBtn.addEventListener('click', () => {
+            const backPos = exoState.savedCam ? exoState.savedCam.clone() : null;
+            const backTarget = exoState.savedTarget ? exoState.savedTarget.clone() : null;
+            cameraWarp(() => { returnFromExo(); }, backPos, backTarget);
+        });
+        function returnFromExo() {
             exoState.active = false;
             (exoState.hidden || []).forEach(obj => { obj.visible = true; });
             scene.children.filter(obj => obj.name === 'Starfield').forEach(obj => {
@@ -2885,7 +3098,7 @@
             exoInfo.style.display = 'none';
             if (exoState.savedCam) camera.position.copy(exoState.savedCam);
             if (exoState.savedTarget) controls.target.copy(exoState.savedTarget);
-        });
+        }
         const exoMenu = document.createElement('div');
         exoMenu.style.cssText = 'position:fixed;right:22px;bottom:150px;z-index:46;display:none;flex-direction:column;gap:2px;padding:10px;background:rgba(8,14,24,.94);border:1px solid rgba(140,180,220,.25);border-radius:14px;backdrop-filter:blur(12px)';
         EXO_SYSTEMS.forEach(sys => {
@@ -3009,7 +3222,24 @@
                         camera.position.set(0, 38, 72);
                         controls.target.set(0, 0, 0);
                     } else {
-                        const narration = document.getElementById('ai-narration');
+                        let pad = document.getElementById('surface-pad');
+            if (!pad) {
+                pad = document.createElement('div'); pad.id = 'surface-pad';
+                pad.style.cssText = 'position:fixed;left:18px;bottom:110px;z-index:55;display:grid;grid-template-columns:repeat(3,44px);gap:6px';
+                const mk = (label, key) => {
+                    const b = document.createElement('button'); b.textContent = label;
+                    b.style.cssText = 'height:44px;border-radius:12px;border:1px solid rgba(140,180,220,.4);background:rgba(8,12,22,.72);color:#dce8f5;font-size:15px;cursor:pointer;backdrop-filter:blur(8px)';
+                    b.addEventListener('pointerdown', e => { e.preventDefault(); walkKeys[key] = true; });
+                    ['pointerup','pointerleave','pointercancel'].forEach(ev => b.addEventListener(ev, () => { walkKeys[key] = false; }));
+                    return b;
+                };
+                pad.append(document.createElement('span'), mk('↑','w'), document.createElement('span'),
+                    mk('←','a'), mk('↓','s'), mk('→','d'),
+                    mk('Salta',' '), mk('Vola','f'), mk('Su','e'));
+                document.body.appendChild(pad);
+            }
+            pad.style.display = 'grid';
+            const narration = document.getElementById('ai-narration');
                         if (narration) narration.textContent =
                             tool === 'measure'
                                 ? 'Misura distanza: strumento in arrivo nella fase successiva.'
@@ -3412,16 +3642,42 @@
                     }
                 }
             });
-            // Vista dalla superficie: camera sul suolo, sguardo all'orizzonte verso il Sole
-            if (surfaceBody) {
-                const bodyPos = surfaceBody.mesh.position;
-                const apparentRadius = surfaceBody.realRadius * surfaceBody.mesh.scale.x;
-                const up = new THREE.Vector3(0.25, 1, 0.15).normalize();
-                const eye = bodyPos.clone().add(up.clone().multiplyScalar(apparentRadius * 1.04));
-                const toSun = bodyPos.clone().negate().normalize();
-                const horizon = toSun.clone().sub(up.clone().multiplyScalar(toSun.dot(up))).normalize();
+            // Vista dalla superficie: astronauta sul suolo, trascina per guardare
+            if (surfaceBody && surfaceScene) {
+                const speed = (walkKeys['shift'] ? 26 : 9) * 0.016;
+                const fwd = new THREE.Vector3(Math.sin(lookYaw), 0, -Math.cos(lookYaw));
+                const right = new THREE.Vector3(Math.cos(lookYaw), 0, Math.sin(lookYaw));
+                if (walkKeys['w'] || walkKeys['arrowup']) walkPos.addScaledVector(fwd, speed);
+                if (walkKeys['s'] || walkKeys['arrowdown']) walkPos.addScaledVector(fwd, -speed);
+                if (walkKeys['d'] || walkKeys['arrowright']) walkPos.addScaledVector(right, speed);
+                if (walkKeys['a'] || walkKeys['arrowleft']) walkPos.addScaledVector(right, -speed);
+                walkPos.x = THREE.MathUtils.clamp(walkPos.x, -340, 340);
+                walkPos.z = THREE.MathUtils.clamp(walkPos.z, -340, 340);
+                const cfg = SURFACE_SCENES[surfaceBody.name];
+                if (walkKeys['f'] && !walkKeys._f) { flyMode = !flyMode; }
+                walkKeys._f = !!walkKeys['f'];
+                const groundY = terrainHeight(walkPos.x, walkPos.z);
+                if (flyMode) {
+                    if (walkKeys['e'] || walkKeys[' ']) flyY += 14 * 0.016;
+                    if (walkKeys['q']) flyY -= 14 * 0.016;
+                    flyY = THREE.MathUtils.clamp(flyY, 0, 120);
+                } else {
+                    if ((walkKeys[' ']) && jumpY <= 0.01) jumpV = 3.4;
+                    if (jumpV !== 0 || jumpY > 0) {
+                        jumpV -= cfg.gravity * 0.016 * 2.2;
+                        jumpY += jumpV * 0.016 * 2.2;
+                        if (jumpY <= 0) { jumpY = 0; jumpV = 0; }
+                    }
+                }
+                const eyeY = groundY + 1.8 + (flyMode ? flyY : jumpY);
+                const eye = surfaceScene.position.clone().add(new THREE.Vector3(walkPos.x, eyeY, walkPos.z));
                 camera.position.copy(eye);
-                camera.lookAt(eye.clone().add(horizon).add(up.clone().multiplyScalar(0.12)));
+                const dir = new THREE.Vector3(
+                    Math.sin(lookYaw) * Math.cos(lookPitch),
+                    Math.sin(lookPitch),
+                    -Math.cos(lookYaw) * Math.cos(lookPitch)
+                );
+                camera.lookAt(eye.clone().add(dir));
             }
             // Cometa di Halley: posizione kepleriana, code anti-Sole
             if (window.__totalDays !== undefined) {
