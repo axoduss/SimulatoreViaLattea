@@ -767,3 +767,5 @@ body.games-mode .shell-mode.on{border-bottom-color:#e8a54d}
 #shell-tools-btn{position:fixed;right:22px;bottom:24px;z-index:42;width:46px;height:46px;border-radius:50%;border:1px solid rgba(140,180,220,.25);background:rgba(8,14,24,.78);color:#dce8f5;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(10px)}
 #shell-tools{bottom:82px!important}
 #shell-tools.shell-tools-hidden{display:none!important}
+#shell-topbar,#shell-toolbar,#shell-suggestions,#shell-info-btn,#shell-tools-btn,#shell-tools,#settings-toggle,#audio-btn{transition:opacity .6s ease}
+body.idle #shell-topbar,body.idle #shell-toolbar,body.idle #shell-suggestions,body.idle #shell-info-btn,body.idle #shell-tools-btn,body.idle #shell-tools,body.idle #settings-toggle,body.idle #audio-btn{opacity:0!important;pointer-events:none!important}
