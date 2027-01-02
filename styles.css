@@ -706,3 +706,64 @@
 #settings-status{min-height:20px;font-size:12px;color:#fbbf24;margin:10px 0}
 .settings-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:14px}
 #settings-save{background:rgba(234,88,12,.75);color:white;font-weight:700}
+
+/* === Shell interfaccia fase 1 (2027-01-01) === */
+#shell-topbar{position:fixed;top:0;left:0;right:0;height:52px;z-index:40;display:flex;align-items:center;padding:0 22px;background:linear-gradient(rgba(4,8,16,.85),transparent);pointer-events:none}
+#shell-modes{display:flex;gap:26px;pointer-events:auto}
+.shell-mode{background:none;border:none;color:#7d93ad;font:inherit;font-size:12px;letter-spacing:.22em;text-transform:uppercase;cursor:pointer;padding:4px 0}
+.shell-mode.on{color:#fff;border-bottom:2px solid #5ab0e8}
+body.games-mode .shell-mode.on{border-bottom-color:#e8a54d}
+#shell-toolbar{position:fixed;left:18px;top:150px;z-index:40;display:flex;flex-direction:column;gap:4px;padding:10px 8px;background:rgba(8,14,24,.72);border:1px solid rgba(140,180,220,.22);border-radius:14px;backdrop-filter:blur(10px)}
+#shell-toolbar button{width:42px;height:42px;border:none;border-radius:10px;background:none;color:#a9c2da;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#shell-toolbar button svg{width:20px;height:20px}
+#shell-toolbar button.on{color:#fff;background:rgba(90,176,232,.16)}
+#shell-suggestions{position:fixed;left:50%;transform:translateX(-50%);bottom:138px;z-index:39;display:flex;gap:8px}
+#shell-suggestions button{font:inherit;font-size:12px;color:#a9c2da;border:1px solid rgba(140,180,220,.25);border-radius:999px;padding:6px 13px;background:rgba(8,14,24,.55);cursor:pointer}
+#search-container{left:50%!important;right:auto!important;top:auto!important;bottom:74px;transform:translateX(-50%);width:min(640px,92vw);z-index:41}
+#search-container .search-box{border-radius:999px;background:rgba(8,14,24,.78);border:1px solid rgba(140,180,220,.25);backdrop-filter:blur(10px);padding:6px 18px}
+#controls{left:50%!important;right:auto!important;transform:translateX(-50%);bottom:20px;z-index:40}
+#date-display{top:14px!important;right:120px!important;left:auto!important;text-align:right}
+#settings-toggle{top:12px!important;right:22px!important;left:auto!important;color:#a9c2da;background:none;border:none}
+#audio-btn{position:fixed;top:12px;right:64px;z-index:41;color:#a9c2da;cursor:pointer}
+#info-panel{right:22px!important;left:auto!important;top:110px!important;width:300px;background:rgba(8,14,24,.72);border:1px solid rgba(140,180,220,.22);border-radius:14px;backdrop-filter:blur(10px)}
+#ai-panel{left:50%!important;right:auto!important;transform:translateX(-50%);bottom:196px!important;top:auto!important;width:min(640px,92vw);background:rgba(8,14,24,.78);border:1px solid rgba(140,180,220,.22);border-radius:14px;backdrop-filter:blur(10px)}
+#planet-label{display:none}
+
+/* === Shell fase 1 v2: allineamento al mockup approvato === */
+#date-display{position:fixed!important;top:16px!important;right:118px!important;background:none!important;border:none!important;box-shadow:none!important;padding:0!important;text-align:right!important;z-index:41!important}
+#date-display .date-main{font-size:13px!important;font-weight:400!important;color:#a9c2da!important;letter-spacing:.02em!important}
+#date-display .date-sub{display:none!important}
+#settings-toggle{width:auto!important;height:auto!important;border-radius:0!important;box-shadow:none!important;backdrop-filter:none!important;z-index:41!important}
+#audio-btn{width:20px;height:20px;z-index:41}
+#audio-btn svg{width:20px;height:20px}
+#search-container{position:fixed!important}
+#search-container .search-box{display:flex!important;align-items:center!important;gap:12px!important;height:54px!important;box-sizing:border-box!important}
+#search-input{flex:1!important;background:none!important;border:none!important;outline:none!important;color:#dce8f5!important;font-size:15px!important}
+#search-input::placeholder{color:#7d93ad!important}
+.search-shortcut{color:#5f748c!important;border:1px solid rgba(140,180,220,.25)!important;border-radius:6px!important;padding:1px 7px!important;font-size:12px!important}
+#controls{position:fixed!important;display:flex!important;align-items:center!important;gap:18px!important;background:none!important;border:none!important;box-shadow:none!important;padding:0!important;width:auto!important}
+#controls .play-btn{width:auto!important;height:auto!important;background:none!important;border:none!important;box-shadow:none!important;color:#dce8f5!important;cursor:pointer}
+#controls .play-btn svg{width:16px;height:16px;fill:currentColor}
+#controls .timeline-track{width:340px!important;height:2px!important;background:rgba(140,180,220,.3)!important;border-radius:2px!important}
+#controls .timeline-fill{background:#5ab0e8!important;height:100%!important}
+#controls .speed-control{color:#a9c2da!important;font-size:13px!important;background:none!important;border:none!important;cursor:pointer}
+#info-panel{position:fixed!important;padding:20px!important;box-sizing:border-box!important}
+#ai-panel{position:fixed!important;padding:16px 20px!important;box-sizing:border-box!important}
+#mission-toggle,#game-toggle{display:none!important}
+#settings-toggle{position:fixed!important;top:14px!important;right:22px!important;bottom:auto!important;left:auto!important}
+
+#shell-info-btn{position:fixed;top:14px;right:104px;z-index:41;background:none;border:none;color:#a9c2da;cursor:pointer;padding:0}
+#date-display{right:150px!important}
+#shell-info-panel{position:fixed;top:64px;right:22px;z-index:60;width:min(360px,92vw);background:rgba(8,14,24,.94);border:1px solid rgba(140,180,220,.25);border-radius:14px;padding:22px;color:#dce8f5;backdrop-filter:blur(12px)}
+#shell-info-panel h2{font-size:17px;font-weight:400;letter-spacing:.04em;margin:0 0 8px}
+#shell-info-panel h3{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#7d93ad;margin:18px 0 8px}
+#shell-info-panel p,#shell-info-panel li{font-size:13px;line-height:1.55;color:#a9c2da}
+#shell-info-panel ul{margin:0;padding-left:17px}
+#shell-info-close{position:absolute;top:10px;right:14px;background:none;border:none;color:#a9c2da;font-size:20px;cursor:pointer}
+#shell-games-menu{position:fixed;top:58px;left:120px;z-index:60;display:flex;flex-direction:column;gap:2px;padding:10px;background:rgba(8,14,24,.94);border:1px solid rgba(232,165,77,.35);border-radius:14px;backdrop-filter:blur(12px)}
+#shell-games-menu[hidden]{display:none}
+#shell-games-menu button{background:none;border:none;color:#dce8f5;font:inherit;font-size:14px;text-align:left;padding:9px 14px;border-radius:8px;cursor:pointer}
+#shell-games-menu button:hover{background:rgba(232,165,77,.14)}
+#shell-tools-btn{position:fixed;right:22px;bottom:24px;z-index:42;width:46px;height:46px;border-radius:50%;border:1px solid rgba(140,180,220,.25);background:rgba(8,14,24,.78);color:#dce8f5;cursor:pointer;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(10px)}
+#shell-tools{bottom:82px!important}
+#shell-tools.shell-tools-hidden{display:none!important}

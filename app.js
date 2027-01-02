@@ -2476,16 +2476,16 @@
 
         // === PANNELLO: EVENTI + VISTA SUPERFICIE ===
         const extraPanel = document.createElement('div');
-        extraPanel.style.cssText = 'position:fixed;right:16px;top:76px;z-index:40;display:flex;flex-direction:column;gap:8px;align-items:flex-end;font-family:system-ui,sans-serif';
+        extraPanel.id='shell-tools';extraPanel.classList.add('shell-tools-hidden');extraPanel.style.cssText='position:fixed;right:22px;bottom:96px;z-index:40;display:flex;flex-direction:column;gap:2px;align-items:stretch;padding:10px;background:rgba(8,14,24,.72);border:1px solid rgba(140,180,220,.22);border-radius:14px;backdrop-filter:blur(10px)';
         extraPanel.innerHTML = `
-            <div style="display:flex;gap:8px">
-                <button id="events-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">📅 Prossimi eventi</button>
-                <button id="surface-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">👁️ Dalla superficie</button>
+            <div style="display:flex;flex-direction:column">
+                <button id="events-btn" style="background:none;color:#a9c2da;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-align:left;width:100%">Eventi</button>
+                <button id="surface-btn" style="background:none;color:#a9c2da;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-align:left;width:100%">Dalla superficie</button>
             </div>
-            <div style="display:flex;gap:8px">
-                <button id="compare-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">⚖️ Confronta</button>
-                <button id="exo-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">🌌 Esopianeti</button>
-                <button id="photo-btn" style="background:rgba(10,16,28,.82);color:#dce8f5;border:1px solid rgba(140,180,220,.35);border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">📷 Foto</button>
+            <div style="display:flex;flex-direction:column">
+                <button id="compare-btn" style="background:none;color:#a9c2da;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-align:left;width:100%">Confronta</button>
+                <button id="exo-btn" style="background:none;color:#a9c2da;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-align:left;width:100%">Esopianeti</button>
+                <button id="photo-btn" style="background:none;color:#a9c2da;border:none;border-radius:8px;padding:8px 12px;cursor:pointer;font-size:13px;text-align:left;width:100%">Foto</button>
             </div>
             <div id="photo-bar" style="display:none;background:rgba(8,12,22,.92);border:1px solid rgba(140,180,220,.3);border-radius:14px;padding:12px;color:#dce8f5;font-size:13px;align-items:center;gap:10px">
                 <span>Focale</span>
@@ -2590,7 +2590,7 @@
         function exitSurfaceView() {
             surfaceBody = null;
             controls.enabled = true;
-            extraPanel.querySelector('#surface-btn').textContent = '👁️ Dalla superficie';
+            extraPanel.querySelector('#surface-btn').textContent = 'Dalla superficie';
         }
 
 
@@ -2773,6 +2773,83 @@
                 setTimeout(() => URL.revokeObjectURL(a.href), 4000);
             }, 'image/png');
         });
+
+
+        // === SHELL INTERFACCIA FASE 1 ===
+        (() => {
+            const audioBtn = document.getElementById('audio-btn');
+            if (audioBtn) document.body.appendChild(audioBtn);
+            ['mission-toggle', 'game-toggle'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = 'none';
+            });
+            const modeSim = document.getElementById('mode-simulator');
+            const modeGames = document.getElementById('mode-games');
+            const setMode = games => {
+                document.body.classList.toggle('games-mode', games);
+                modeSim?.classList.toggle('on', !games);
+                modeGames?.classList.toggle('on', games);
+            };
+            modeSim?.addEventListener('click', () => setMode(false));
+            const gamesMenu = document.getElementById('shell-games-menu');
+            modeGames?.addEventListener('click', () => {
+                setMode(true);
+                if (gamesMenu) gamesMenu.hidden = !gamesMenu.hidden;
+            });
+            gamesMenu?.querySelectorAll('button').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    gamesMenu.hidden = true;
+                    document.getElementById(btn.dataset.game === 'mission' ? 'mission-toggle' : 'game-toggle')?.click();
+                });
+            });
+            const infoPanel = document.getElementById('shell-info-panel');
+            document.getElementById('shell-info-btn')?.addEventListener('click', () => {
+                if (infoPanel) infoPanel.hidden = !infoPanel.hidden;
+            });
+            document.getElementById('shell-info-close')?.addEventListener('click', () => {
+                if (infoPanel) infoPanel.hidden = true;
+            });
+            document.getElementById('shell-tools-btn')?.addEventListener('click', () => {
+                document.getElementById('shell-tools')?.classList.toggle('shell-tools-hidden');
+            });
+            document.querySelectorAll('#shell-suggestions button').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const input = document.getElementById('search-input');
+                    if (!input) return;
+                    input.value = btn.textContent.trim();
+                    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                });
+            });
+            document.querySelectorAll('#shell-toolbar button').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const tool = btn.dataset.tool;
+                    if (tool === 'labels') {
+                        btn.classList.toggle('on');
+                        const visible = btn.classList.contains('on');
+                        scene.traverse(obj => {
+                            if (obj.isSprite && obj.userData.isBodyLabel) obj.visible = visible;
+                        });
+                    } else if (tool === 'orbits') {
+                        btn.classList.toggle('on');
+                        const check = document.getElementById('set-orbits');
+                        if (check) {
+                            check.checked = btn.classList.contains('on');
+                            check.dispatchEvent(new Event('change', { bubbles: true }));
+                        }
+                    } else if (tool === 'overview') {
+                        stopTracking?.();
+                        camera.position.set(0, 38, 72);
+                        controls.target.set(0, 0, 0);
+                    } else {
+                        const narration = document.getElementById('ai-narration');
+                        if (narration) narration.textContent =
+                            tool === 'measure'
+                                ? 'Misura distanza: strumento in arrivo nella fase successiva.'
+                                : 'Scala reale: strumento in arrivo nella fase successiva.';
+                    }
+                });
+            });
+        })();
 
 
         function animate() {
