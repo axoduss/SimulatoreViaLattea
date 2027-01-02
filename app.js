@@ -2643,6 +2643,76 @@
                 </div>
                 <canvas id="cmp-canvas" width="860" height="430" style="width:100%;background:#04060c;border-radius:12px"></canvas>
                 <div style="opacity:.65;font-size:12px;margin-top:8px">Diametri reali in scala. Se un corpo è invisibile, è perché è davvero così piccolo rispetto all’altro.</div>`);
+            const BODY_TEXTURES = {
+                'Sole': 'Texture/Sun_Moon_Stars/2k_sun.jpg',
+                'Mercurio': 'Texture/Planets/2k_mercury.jpg',
+                'Venere': 'Texture/Planets/2k_venus_atmosphere.jpg',
+                'Terra': 'Texture/Planets/2k_earth_daymap.jpg',
+                'Luna': 'Texture/Sun_Moon_Stars/2k_moon.jpg',
+                'Marte': 'Texture/Planets/2k_mars.jpg',
+                'Giove': 'Texture/Planets/2k_jupiter.jpg',
+                'Saturno': 'Texture/Planets/2k_saturn.jpg',
+                'Urano': 'Texture/Planets/2k_uranus.jpg',
+                'Nettuno': 'Texture/Planets/2k_neptune.jpg',
+                'Titano': 'Texture/Sun_Moon_Stars/titano.jpg',
+                'Plutone': 'Texture/Nano/2k_pluto.jpg'
+            };
+            const imgCache = {};
+            const loadImg = src => {
+                if (!imgCache[src]) {
+                    const img = new Image();
+                    img.onload = () => draw();
+                    img.src = src;
+                    imgCache[src] = img;
+                }
+                return imgCache[src];
+            };
+            const drawBody = (ctx, name, cx, cy, pr) => {
+                const ring = name === 'Saturno' || name === 'Urano' || name === 'Nettuno';
+                const drawRing = front => {
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    if (name === 'Urano') { ctx.rotate(1.25); ctx.scale(1, 0.16); }
+                    else if (name === 'Nettuno') { ctx.rotate(-0.18); ctx.scale(1, 0.26); }
+                    else { ctx.rotate(-0.32); ctx.scale(1, 0.30); }
+                    ctx.beginPath();
+                    ctx.arc(0, 0, pr * (name === 'Saturno' ? 1.85 : name === 'Urano' ? 1.95 : 2.05), front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2);
+                    ctx.arc(0, 0, pr * (name === 'Saturno' ? 1.28 : name === 'Urano' ? 1.72 : 1.85), front ? Math.PI : Math.PI * 2, front ? 0 : Math.PI, true);
+                    ctx.closePath();
+                    ctx.fillStyle = name === 'Saturno' ? 'rgba(216,196,160,.55)' : name === 'Urano' ? 'rgba(190,225,232,.38)' : 'rgba(150,175,230,.22)';
+                    ctx.fill();
+                    ctx.restore();
+                };
+                if (ring) drawRing(false);
+                ctx.save();
+                ctx.beginPath(); ctx.arc(cx, cy, pr, 0, Math.PI * 2); ctx.clip();
+                const img = loadImg(BODY_TEXTURES[name]);
+                if (img.complete && img.naturalWidth) {
+                    const sw = img.naturalHeight, sx = (img.naturalWidth - sw) / 2;
+                    ctx.drawImage(img, sx, 0, sw, img.naturalHeight, cx - pr, cy - pr, pr * 2, pr * 2);
+                    if (name === 'Terra') {
+                        const clouds = loadImg('Texture/Planets/4k_earth_clouds.jpg');
+                        if (clouds.complete && clouds.naturalWidth) {
+                            ctx.globalAlpha = 0.55;
+                            const cw = clouds.naturalHeight, csx = (clouds.naturalWidth - cw) / 2;
+                            ctx.drawImage(clouds, csx, 0, cw, clouds.naturalHeight, cx - pr, cy - pr, pr * 2, pr * 2);
+                            ctx.globalAlpha = 1;
+                        }
+                    }
+                } else {
+                    ctx.fillStyle = BODY_COLORS[name];
+                    ctx.fillRect(cx - pr, cy - pr, pr * 2, pr * 2);
+                }
+                const shade = ctx.createRadialGradient(cx - pr * 0.45, cy - pr * 0.45, pr * 0.15, cx, cy, pr * 1.25);
+                shade.addColorStop(0, 'rgba(255,255,255,.10)');
+                shade.addColorStop(0.55, 'rgba(0,0,0,0)');
+                shade.addColorStop(0.85, 'rgba(0,0,0,.38)');
+                shade.addColorStop(1, 'rgba(0,0,0,.72)');
+                ctx.fillStyle = shade;
+                ctx.fillRect(cx - pr, cy - pr, pr * 2, pr * 2);
+                ctx.restore();
+                if (ring) drawRing(true);
+            };
             const draw = () => {
                 const a = body.querySelector('#cmp-a').value;
                 const b = body.querySelector('#cmp-b').value;
@@ -2654,16 +2724,12 @@
                 const ctx = cv.getContext('2d');
                 ctx.clearRect(0, 0, cv.width, cv.height);
                 const maxR = Math.max(ra, rb);
-                const scale = 185 / maxR;
+                const scale = 170 / maxR;
                 [[a, ra, cv.width * 0.27], [b, rb, cv.width * 0.73]].forEach(([name, r, cx]) => {
                     const pr = Math.max(r * scale, 1.2);
-                    const grad = ctx.createRadialGradient(cx - pr * 0.35, 215 - pr * 0.35, pr * 0.1, cx, 215, pr);
-                    grad.addColorStop(0, BODY_COLORS[name]);
-                    grad.addColorStop(1, '#0a0e16');
-                    ctx.fillStyle = grad;
-                    ctx.beginPath(); ctx.arc(cx, 215, pr, 0, Math.PI * 2); ctx.fill();
+                    drawBody(ctx, name, cx, 200, pr);
                     ctx.fillStyle = '#dce8f5'; ctx.font = '16px system-ui'; ctx.textAlign = 'center';
-                    ctx.fillText(name, cx, 215 + Math.max(pr, 14) + 28);
+                    ctx.fillText(name, cx, 200 + Math.max(pr, 14) + 34);
                 });
             };
             body.querySelector('#cmp-a').addEventListener('change', draw);
